@@ -36,6 +36,7 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 ## Performance
 
 - The owner saw foam advance look more gridlike after 16-bit and 10-bit buffer packing, and called separate sand grain particles naive. Both were removed; do not reintroduce either without the owner asking.
+- Buffer sizes in `game/front.js` must hold the element type the shaders declare on every tier: an undersized buffer raises no error, the upper rows of the grid just stop simulating.
 - Foam coverage lookups are bent by under one cell (`raggedGW` in `look.js`) so the foam edge does not follow grid lines.
 - The owner wants the low tier to look as close to high as possible.
 

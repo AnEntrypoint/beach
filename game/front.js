@@ -22,19 +22,19 @@ swell7:()=>147456*16,
 
 skinFlowGW:()=>20736*16,
 
-centroidNowB:(stride,{tier})=>tier?580608*4:580608*12,
-flux3B:(stride,{tier})=>tier?580608*8:580608*16,
+centroidNowB:()=>580608*12,
+flux3B:()=>580608*16,
 
-centroidPastB:(stride,{tier})=>tier?580608*4:435456*16,
-sheetFluxGW:(stride,{tier})=>tier?580608*8:580608*16,
+centroidPastB:()=>435456*16,
+sheetFluxGW:()=>580608*16,
 
 boilNow:()=>147456*16,
 
-foamDrive:(stride,{tier})=>tier?147456*8:147456*16,
+foamDrive:()=>147456*16,
 strandSmooth:()=>147456*16,
 
 headWet:()=>20736*16,
-filmPush:(stride,{tier})=>tier?147456*8:147456*16,
+filmPush:()=>147456*16,
 
 coastView:()=>(1564900+196608+2304)*16,
 
@@ -46,10 +46,10 @@ alignedshore:()=>147459*16,
 
 alignedfizz:()=>442368*16,
 
-handLiveGW:hand,controls:()=>12*16,capillary:(stride,{tier})=>tier?589824*8:589824*16,
-optics:(stride,{tier})=>tier?589824*8:589824*12,
-breakerMix:(stride,{tier})=>tier?147456*8:147456*16,
-jetWater:(stride,{tier})=>tier?580608*8:580608*16,
+handLiveGW:hand,controls:()=>12*16,capillary:()=>589824*16,
+optics:()=>589824*12,
+breakerMix:()=>147456*16,
+jetWater:()=>580608*16,
 
 jetReturn:()=>20736*16,
 sediment:()=>147456*16,
