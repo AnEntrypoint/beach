@@ -42,6 +42,8 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - `keepGW` holds -1 for "not sampled". `opticsSeenGW` holds the last run's wet flags and grid origin, which keeps skipped optics tiles zero. `listOpticsGW`, `markOpticsGW` and `wetOpticsGW` share one `every` cadence.
 - Plant wind is stepped on tiers 1 and 2 and traced pixels are reused between steps. Anything new that changes the plant image must be added to `stampGroveGW`.
 - The sea trace on tiers 1 and 2 starts from a coarse pass and the previous frame's distance. The latter is the one exception to "no temporal history": it only seeds the search.
+- `photo` takes about 19 s to compile on a cold shader cache, so on desktop the phone renderer stands in (`standIn` passes) while the `late` passes compile. Bench mode waits for the real ones.
+- `tierGW()` is replaced at link time by the page's tier.
 - Timing mode splits every compute step into its own pass, so its total is a little higher than normal play.
 - Tier 0 uses the original textures; tiers 1 and 2 use KTX2 where the GPU supports BC or ASTC. Textures with `later` show a flat stand-in until they arrive, except in bench mode.
 - Asset names carry the sha256 of their bytes and `sw.js` caches them forever, so a changed asset needs a new name.

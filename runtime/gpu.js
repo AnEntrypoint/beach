@@ -60,6 +60,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       if (device.features.has(variant.needs)) decls.set(name, { ...library([variant.shader]).get(name), needs: variant.needs });
     }
   }
+  decls.set('tierGW', library(['fn tierGW()->u32{return ' + tier + 'u;}']).get('tierGW'));
   const chosen = passes.filter(p => p.target !== 'display' && (!p.tiers || p.tiers.includes(tier)));
   const targets = new Set(chosen.map(p => p.target).filter(t => t in bufferSpecs));
   const buffers = new Map(), images = new Map(), screens = new Map();
@@ -204,19 +205,23 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       return found;
     };
     const every = pass.every?.[tier] ?? 1;
-    return { name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, when: pass.when, indirect: pass.indirect };
+    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, when: pass.when, indirect: pass.indirect };
   }
 
-  let built = 0;
-  const results = await Promise.allSettled(chosen.map(async (pass, slot) => {
-    const step = await build(pass, slot);
-    progress(++built, chosen.length);
-    return step;
-  }));
-  const failed = results.filter(r => r.status === 'rejected').map(r => r.reason.message);
-  if (failed.length) throw new Error(failed.join('\n'));
-  const steps = results.map(r => r.value);
-  const forget = () => { for (const step of steps) step.cache.clear(); };
+  let built = 0, sharp = false;
+  const steps = new Array(chosen.length);
+  const forget = () => { for (const step of steps) step?.cache.clear(); };
+  async function compile(late) {
+    const results = await Promise.allSettled(chosen.map(async (pass, slot) => {
+      if (Boolean(pass.late) !== late) return;
+      steps[slot] = await build(pass, slot);
+      if (!late) progress(++built, chosen.filter(p => !p.late).length);
+    }));
+    const failed = results.filter(r => r.status === 'rejected').map(r => r.reason.message);
+    if (failed.length) throw new Error(failed.join('\n'));
+  }
+  await compile(false);
+  compile(true).then(() => { sharp = true; }).catch(error => console.error(error));
   for (const [name, spec] of streamed) upload(name, spec).then(forget).catch(error => console.error(error));
 
   let size = [0, 0];
@@ -239,10 +244,11 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const scaled = outputSize[0] !== size[0] || outputSize[1] !== size[1];
     const surface = scaled ? presenter.target(size[0], size[1]) : output;
     const due = step => !skip.has(step.name)
+      && !(step.standIn && sharp)
       && (!step.when || flags.has(step.when))
       && (!step.sim || sim.run)
       && (step.sim ? ticks : frames) % step.every === 0;
-    const running = steps.filter(due);
+    const running = steps.filter(step => step && due(step));
     for (const step of running) if (step.uniformed) asTime[step.slot * SLOT / 4 + 1] = (step.sim ? sim.dt : sim.frame) * step.every;
     device.queue.writeBuffer(uniforms, 0, uniformData);
 

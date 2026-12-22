@@ -50,13 +50,16 @@ async function start() {
   say('Reading the shore…');
   const [front, ...rest] = await Promise.all(MODULES.map(name => import('../game/' + name + '.js')));
   const light = pointer.touch || options.fast;
-  const frameLayout = await import(light ? '../game/phoneFrame.js' : '../game/wideFrame.js');
+  const [phone, wide] = await Promise.all(['phoneFrame', 'wideFrame'].map(name => import('../game/' + name + '.js')));
+  const standIn = phone.passes.map(pass => ({ ...pass, standIn: true }));
+  const bakes = front.passes.map(pass => pass.shader === 'phoneBakeGW' && !light ? { ...pass, standIn: true } : pass);
+  const layout = light ? phone.passes : options.bench ? wide.passes : [...standIn, ...wide.passes.map(pass => ({ ...pass, late: true }))];
   const modules = [front, ...rest];
   const config = {
     canvas: screen,
     modules,
     names: MODULES,
-    passes: [...front.passes, ...frameLayout.passes],
+    passes: [...(!light && options.bench ? front.passes.filter(pass => pass.shader !== 'phoneBakeGW') : bakes), ...layout],
     timed: options.timed,
     tier: options.tier,
     small: pointer.touch,
@@ -70,7 +73,7 @@ async function start() {
   globalThis.gpu = gpuApi(modules, machine);
   for (const handler of listeners.gpu) handler();
 
-  const skip = new Set(light ? [] : ['phoneBakeGW']);
+  const skip = new Set();
   const flags = new Set();
   const ceiling = Math.min(devicePixelRatio, 1);
   const adapt = options.fixed ? () => ceiling : createScale(ceiling);

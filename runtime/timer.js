@@ -1,12 +1,12 @@
-const CAPACITY = 256;
+const CAPACITY = 256, FORGET_AFTER = 30;
 
 export function createTimer(device) {
-  const smoothed = new Map();
+  const smoothed = new Map(), seen = new Map();
   if (!device.features.has('timestamp-query')) return { writes: () => undefined, resolve: () => () => {}, timings: () => smoothed };
   const queries = device.createQuerySet({ type: 'timestamp', count: CAPACITY * 2 });
   const resolved = device.createBuffer({ size: CAPACITY * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
   const staging = device.createBuffer({ size: CAPACITY * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-  let names = [], busy = false;
+  let names = [], busy = false, round = 0;
   return {
     writes(name) {
       if (busy || names.length === CAPACITY) return undefined;
@@ -26,6 +26,14 @@ export function createTimer(device) {
           const ms = Number(ticks[i * 2 + 1] - ticks[i * 2]) / 1e6;
           smoothed.set(name, (smoothed.get(name) ?? ms) * 0.8 + ms * 0.2);
         });
+        round++;
+        measured.forEach(name => seen.set(name, round));
+        for (const [name, last] of seen) {
+          if (round - last > FORGET_AFTER) {
+            seen.delete(name);
+            smoothed.delete(name);
+          }
+        }
         staging.unmap();
         busy = false;
       });
