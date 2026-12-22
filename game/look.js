@@ -1,6 +1,6 @@
 import './barrelLight.js'
 
-export const textures={eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg"},hitMapGW:{size:1,format:"rg16float"},poreBasisGW:{source:"cdn/value.781832d9e29cb3864a58bf5c3320033eda2b342fbd915c1db28ac07a9a203035.png",format:"rgba8unorm"},sandPic:{source:"cdn/value.7b4e0740a67c0b77da9b5674367826ac5a36ec89cf0fb46a4449e7b75c416689.png"}}
+export const textures={eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg"},hitMapGW:{size:1,format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rgba8unorm"},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp"}}
 export const shader=`
 
 fn coastBlendB(p:vec2f)->f32{let d=abs(p-gridB());return smoothstep(11.7,15.75,max(d.x,d.y));}

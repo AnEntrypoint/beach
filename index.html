@@ -14,13 +14,44 @@ button { margin: 0; padding: 0; cursor: pointer; touch-action: none; }
 #notice[hidden], #stick[hidden] { display: none; }
 #stick { position: fixed; left: calc(env(safe-area-inset-left) + 24px); bottom: calc(env(safe-area-inset-bottom) + 24px); width: 112px; height: 112px; border-radius: 50%; border: 2px solid #ffffff66; background: #12373b55; display: flex; align-items: center; justify-content: center; }
 #stick div { width: 46px; height: 46px; border-radius: 50%; background: #ffedc2cc; }
+#stats { position: fixed; left: 8px; top: 8px; margin: 0; padding: 6px 10px; background: #0009; color: #ffedc2; font: 12px/1.4 ui-monospace, monospace; pointer-events: none; }
+#stats[hidden] { display: none; }
 </style>
 <script type="importmap">{ "imports": { "lib/sound/core": "./runtime/sound.js" } }</script>
+<link rel="modulepreload" href="./runtime/gpu.js">
+<link rel="modulepreload" href="./runtime/link.js">
+<link rel="modulepreload" href="./runtime/timer.js">
+<link rel="modulepreload" href="./runtime/input.js">
+<link rel="modulepreload" href="./runtime/settings.js">
+<link rel="modulepreload" href="./runtime/scale.js">
+<link rel="modulepreload" href="./runtime/stats.js">
+<link rel="modulepreload" href="./runtime/sound.js">
+<link rel="modulepreload" href="./game/navigatorB.js">
+<link rel="modulepreload" href="./game/front.js">
+<link rel="modulepreload" href="./game/toolsB.js">
+<link rel="modulepreload" href="./game/eye.js">
+<link rel="modulepreload" href="./game/tide.js">
+<link rel="modulepreload" href="./game/arrival.js">
+<link rel="modulepreload" href="./game/breakers.js">
+<link rel="modulepreload" href="./game/swash.js">
+<link rel="modulepreload" href="./game/ripples.js">
+<link rel="modulepreload" href="./game/beach.js">
+<link rel="modulepreload" href="./game/look.js">
+<link rel="modulepreload" href="./game/barrelLight.js">
+<link rel="modulepreload" href="./game/pocket.js">
+<link rel="modulepreload" href="./game/bough.js">
+<link rel="modulepreload" href="./game/groveData.js">
+<link rel="modulepreload" href="./game/wrack.js">
+<link rel="modulepreload" href="./game/palmTree.js">
+<link rel="modulepreload" href="./game/thicket.js">
+<link rel="modulepreload" href="./game/strandPlant.js">
+<link rel="modulepreload" href="./game/wideFrame.js">
 </head>
 <body>
 <canvas id="screen" aria-label="Glasswater beach"></canvas>
 <div id="boxes"></div>
 <div id="stick" hidden><div></div></div>
+<pre id="stats" hidden></pre>
 <div id="notice" role="status">Loading…</div>
 <script type="module" src="./runtime/main.js"></script>
 </body>

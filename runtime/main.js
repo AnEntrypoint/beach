@@ -1,6 +1,8 @@
 import { createDevice, createMachine } from './gpu.js';
 import { pointer, pointers, view, createControls, createBoxes, watchPointer, thumbStick, releaseLockWhenFree } from './input.js';
 import settings from './settings.js';
+import { createScale } from './scale.js';
+import { createStats } from './stats.js';
 import * as navigatorB from '../game/navigatorB.js';
 
 const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough'];
@@ -13,9 +15,14 @@ const asset = async path => {
   return response;
 };
 
+const options = new URLSearchParams(location.search);
+const quality = options.get('quality');
+const timed = options.has('stats');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('../sw.js', import.meta.url));
+
 async function start() {
   say('Waking the graphics card…');
-  const device = await createDevice();
+  const device = await createDevice({ timed });
   device.lost.then(info => say('The graphics device was lost. Reload the page. ' + info.message));
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = screen.getContext('webgpu');
@@ -51,27 +58,30 @@ async function start() {
 
   say('Reading the shore…');
   const [front, ...rest] = await Promise.all(MODULES.map(name => import('../game/' + name + '.js')));
-  const frameLayout = await import(pointer.touch ? '../game/phoneFrame.js' : '../game/wideFrame.js');
+  const light = pointer.touch || quality === 'fast';
+  const frameLayout = await import(light ? '../game/phoneFrame.js' : '../game/wideFrame.js');
   const machine = await createMachine(device, {
     modules: [front, ...rest],
     passes: [...front.passes, ...frameLayout.passes],
     canvasFormat: format,
     asset,
+    timed,
     progress: (done, total) => say('Building the tide… ' + done + ' of ' + total),
   });
   globalThis.gpu = machine.api;
   for (const handler of listeners.gpu) handler();
 
-  const skip = new Set(pointer.touch ? [] : ['phoneBakeGW']);
-  let last = performance.now(), pace = 16.7, scale = Math.min(devicePixelRatio, 1), settled = 0, frames = 0;
+  const skip = new Set(['storeWaveGW', ...(light ? [] : ['phoneBakeGW'])]);
+  const ceiling = Math.min(devicePixelRatio, 1);
+  const adapt = quality === 'sharp' ? () => ceiling : createScale(ceiling);
+  const report = timed ? createStats(document.getElementById('stats')) : null;
+  let last = performance.now(), frames = 0;
 
   function tick(now) {
     const elapsed = now - last;
     last = now;
     const dt = Math.min(0.1, Math.max(0.001, elapsed / 1000));
-    pace += (Math.min(elapsed, 100) - pace) * 0.05;
-    if (++settled > 90 && pace > 24 && scale > 0.5) { scale -= 0.1; settled = 0; }
-    if (settled > 300 && pace < 17.5 && scale < Math.min(devicePixelRatio, 1)) { scale = Math.min(1, scale + 0.1); settled = 0; }
+    const scale = adapt(elapsed);
     const width = Math.max(1, Math.round(view.width * scale)), height = Math.max(1, Math.round(view.height * scale));
     if (screen.width !== width || screen.height !== height) { screen.width = width; screen.height = height; }
     machine.resize(width, height);
@@ -81,6 +91,7 @@ async function start() {
     for (const handler of listeners.frame) handler(now / 1000, dt);
     machine.frame(dt, context.getCurrentTexture().createView(), skip);
     input.settle();
+    report?.(now, width, height, machine.timings);
     if (++frames === 2) say('');
     document.body.dataset.frames = frames;
     requestAnimationFrame(tick);

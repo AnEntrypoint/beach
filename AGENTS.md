@@ -31,6 +31,14 @@ Plain ES modules and WebGPU, served as files by GitHub Pages from the root of ma
 
 Serve the folder, open it in a WebGPU browser and watch the console: every shader error is reported with its pass name and source line. Then look at the sea for half a minute, dig, build, reset, and walk.
 
+## Performance
+
+- The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
+- Compare changes with `?quality=sharp&stats`, which holds the resolution still. Timing mode splits every compute step into its own pass, so its total is a little higher than normal play.
+- `storeWaveGW` only records replay audits and is skipped. `bedStampGW` must keep running.
+- Textures are lossless. Asset names carry the sha256 of their bytes and `sw.js` caches them forever, so a changed asset needs a new name.
+- A new module needs a `modulepreload` line in `index.html`.
+
 ## Code rules
 
 No comments in source. Put what the code cannot say in this file.

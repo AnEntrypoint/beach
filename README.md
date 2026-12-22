@@ -17,6 +17,18 @@ It needs a browser with WebGPU and a reasonably capable graphics card.
 
 A gamepad's sticks walk and look.
 
+## Speed
+
+The resolution drops by itself, down to 60%, when frames arrive late. Add these to the address:
+
+| Address ending | Effect |
+| --- | --- |
+| `?quality=fast` | the lighter phone renderer |
+| `?quality=sharp` | always full resolution |
+| `?stats` | frame rate, resolution and GPU time per pass |
+
+They combine, for example `?quality=sharp&stats`.
+
 ## Run it locally
 
 It is plain static files. Serve the folder with any web server, for example `python3 -m http.server`, and open the page. Opening `index.html` from disk does not work.

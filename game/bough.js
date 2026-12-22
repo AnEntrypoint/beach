@@ -1,6 +1,6 @@
 import {shoreTrees} from './groveData.js'
 export const buffers={woodPoseGW:()=>2981*16,treeBoxGW:()=>584*16,treeMasksGW:()=>4240*16,botanical:shoreTrees,rootStock:new Float32Array(146*12+32*24*16+146*4+1536*4+146*4)}
-export const textures={rockFaceGW:{source:'cdn/value.ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d.jpg'},rockReliefGW:{source:'cdn/value.c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0.jpg',format:'rgba8unorm'},leafSurfaceGW:{source:'cdn/value.0562fd6c51eede0cf57f8dc441be942c147bcd1ff702af18688280d9b2a558ff.png'},palmBark:{source:'cdn/value.1ade3320d92f727e70b421721305e403cf0730440eae480aee2d336ddd44923e.jpg'},groveView:{format:'rgba16float',size:1}}
+export const textures={rockFaceGW:{source:'cdn/value.ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d.jpg'},rockReliefGW:{source:'cdn/value.c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0.jpg',format:'rgba8unorm'},leafSurfaceGW:{source:'cdn/value.3b7644b3b81fecb7b968f444fe1094c6ed8b6c135b9c605ce5aeb4985f0dce8c.webp'},palmBark:{source:'cdn/value.1ade3320d92f727e70b421721305e403cf0730440eae480aee2d336ddd44923e.jpg'},groveView:{format:'rgba16float',size:1}}
 export const shader=`
 var<storage,read> botanical:array<vec4f>;
 var<storage,read> rootStock:array<vec4f>;

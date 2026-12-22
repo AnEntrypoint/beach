@@ -1,4 +1,5 @@
 import { library, closure } from './link.js';
+import { createTimer } from './timer.js';
 
 const SAMPLERS = {
   linearSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 },
@@ -13,12 +14,13 @@ const FINITE = 'fn finite_(c:vec4f)->vec4f{return select(clamp(c,vec4f(-65504.),
 
 const ENCODE = 'fn encode_(c:vec4f)->vec4f{let l=clamp(c.rgb,vec3f(0.),vec3f(1.));return vec4f(select(1.055*pow(l,vec3f(1./2.4))-.055,l*12.92,l<=vec3f(.0031308)),1.);}\n';
 
-export async function createDevice() {
+export async function createDevice({ timed }) {
   if (!navigator.gpu) throw new Error('This browser has no WebGPU. Try a current Chrome, Edge or Safari.');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('WebGPU is present but no graphics adapter is available.');
   const wanted = ['maxStorageBuffersPerShaderStage', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX'];
-  return adapter.requestDevice({ requiredLimits: Object.fromEntries(wanted.map(k => [k, adapter.limits[k]])) });
+  const requiredFeatures = timed && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+  return adapter.requestDevice({ requiredFeatures, requiredLimits: Object.fromEntries(wanted.map(k => [k, adapter.limits[k]])) });
 }
 
 function mipmapper(device) {
@@ -40,7 +42,8 @@ function mipmapper(device) {
   };
 }
 
-export async function createMachine(device, { modules, passes, canvasFormat, asset, progress }) {
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed }) {
+  const timer = timed ? createTimer(device) : null;
   const sources = modules.map(m => m.shader).filter(Boolean);
   const bufferSpecs = Object.assign({}, ...modules.map(m => m.buffers));
   const textureSpecs = Object.assign({}, ...modules.map(m => m.textures));
@@ -196,7 +199,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       if (step.render) {
         close();
         const view = step.targetName === 'surface' ? output : screens.get(step.targetName).view;
-        const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
+        const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], timestampWrites: timer?.writes(step.name) });
         pass.setPipeline(step.pipeline);
         pass.setBindGroup(0, step.bindGroup());
         pass.draw(3);
@@ -208,14 +211,17 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
         asTime[1] = dt;
         device.queue.writeBuffer(step.uniform, 0, uniformData);
       }
-      compute ??= encoder.beginComputePass();
+      if (timer) close();
+      compute ??= encoder.beginComputePass({ timestampWrites: timer?.writes(step.name) });
       compute.setPipeline(step.pipeline);
       compute.setBindGroup(0, step.bindGroup());
       compute.dispatchWorkgroups(step.groups);
       if (step.target) buffers.get(step.target).current ^= 1;
     }
     close();
+    const collect = timer?.resolve(encoder);
     device.queue.submit([encoder.finish()]);
+    collect?.();
   }
 
   const find = array => {
@@ -243,5 +249,5 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     features: device.features,
   };
 
-  return { frame, resize, api };
+  return { frame, resize, api, timings: () => timer?.timings() ?? new Map() };
 }
