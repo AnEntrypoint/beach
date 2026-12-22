@@ -1,2 +1,2 @@
-export const schema={brush:'button',digMode:'button',buildMode:'button',lookMode:'button',move:'stick',reset:'button',raise:'button',tool:'button',look:'aim',left:'button',right:'button',up:'button',down:'button'}
-export const starts={brush:'Space',digMode:'Digit1',buildMode:'Digit2',lookMode:'Digit3',reset:'KeyR',raise:'ShiftLeft',tool:'KeyE',move:['KeyA','KeyD','KeyS','KeyW'],left:'ArrowLeft',right:'ArrowRight',up:'ArrowUp',down:'ArrowDown'}
+export const schema={brush:'button',digMode:'button',buildMode:'button',lookMode:'button',move:'stick',reset:'button',raise:'button',tool:'button',look:'aim',left:'button',right:'button',up:'button',down:'button',chop:'button',ignite:'button'}
+export const starts={brush:'Space',digMode:'Digit1',buildMode:'Digit2',lookMode:'Digit3',reset:'KeyR',raise:'ShiftLeft',tool:'KeyE',move:['KeyA','KeyD','KeyS','KeyW'],left:'ArrowLeft',right:'ArrowRight',up:'ArrowUp',down:'ArrowDown',chop:'KeyF',ignite:'KeyG'}

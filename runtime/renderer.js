@@ -6,13 +6,13 @@ export const asset = async path => {
   return response;
 };
 
-export async function createRenderer({ canvas, modules, passes, timed, tier, small, eager, generated, progress, lost }) {
+export async function createRenderer({ canvas, modules, passes, timed, tier, small, eager, generated, progress, lost, looks }) {
   const device = await createDevice({ timed });
   device.lost.then(info => lost(info.message));
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu');
   context.configure({ device, format, alphaMode: 'opaque' });
-  const machine = await createMachine(device, { modules, passes, canvasFormat: format, asset, timed, tier, small, eager, generated, progress });
+  const machine = await createMachine(device, { modules, passes, canvasFormat: format, asset, timed, tier, small, eager, generated, progress, looks });
   return {
     ...machine,
     busy: () => false,

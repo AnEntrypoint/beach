@@ -2,6 +2,8 @@
 
 Plain ES modules and WebGPU, served as files by GitHub Pages from the root of main. No build step, no dependencies.
 
+Porting into the bevy multiplayer game (constraints, state classes, bad-network design): read `docs/PORTING.md` first. The target network benchmark is `docs/NETWORK.md`.
+
 ## Layout
 
 - `game/` is the game: WGSL lives in each module's `shader` string. `passes`, `buffers` and `textures` exports describe the frame.
@@ -35,9 +37,10 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 
 ## Performance
 
+- The owner judged chopping and fire naive next to the references; they stay behind `?woodcraft=1` until rebuilt. Cloth, jelly and coconuts read as test props and stay behind `?props=1`.
 - The owner saw foam advance look more gridlike after 16-bit and 10-bit buffer packing, and called separate sand grain particles naive. Both were removed; do not reintroduce either without the owner asking.
 - Buffer sizes in `game/front.js` must hold the element type the shaders declare on every tier: an undersized buffer raises no error, the upper rows of the grid just stop simulating.
-- Foam coverage lookups are bent by under one cell (`raggedGW` in `look.js`) so the foam edge does not follow grid lines.
+- Foam coverage lookups are bent gently and at long wavelength (`raggedGW` in `look.js`) so the foam edge does not follow grid lines.
 - The owner wants the low tier to look as close to high as possible.
 
 - The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
@@ -48,6 +51,9 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - Generated textures differ from the files by 6% on sand, so files are the default.
 - A pass may set `every` (per tier), `tiers`, `when`, `sim` or `indirect`. `sim` passes run on the fixed tick (60 Hz, 30 Hz on tier 2), and anything that alternates between frames has to follow that tick.
 - `keepGW` holds -1 for "not sampled". `opticsSeenGW` holds the last run's wet flags and grid origin, which keeps skipped optics tiles zero. `listOpticsGW`, `markOpticsGW` and `wetOpticsGW` share one `every` cadence.
+- Cut and fire state lives on the CPU (`game/fell.js`), is keyed by plant position and is lost on reload. The fell-aware grove passes (`traceFelledGW`, `cacheFelledGW`) replace the plain ones through `replaces` only while something is cut or burning, so a calm scene pays nothing; `bough.js` generates both from one source.
+- `ground()` in `game/walk.js` is a copy of `bed()` in `tide.js`; change them together. Walking collides with the plant BVH triangles (wood, stone and driftwood, not leaves) and is clamped to 1000 m by 1000 m.
+- Water does not flow around driftwood or rocks: the swash reaches z = 15, which covers driftwood but not rocks.
 - Plant wind is stepped on tiers 1 and 2 and traced pixels are reused between steps. Anything new that changes the plant image must be added to `stampGroveGW`.
 - The sea trace on tiers 1 and 2 starts from a coarse pass and the previous frame's distance. The latter is the one exception to "no temporal history": it only seeds the search.
 - `photo` takes about 19 s to compile on a cold shader cache, so on desktop the phone renderer stands in (`standIn` passes) while the `late` passes compile. Bench mode waits for the real ones.
@@ -58,8 +64,15 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - A new module needs a `modulepreload` line in `index.html`.
 - Not done, with reasons: separate sea, sand and sky passes (each pass clears its target, and branches already skip the work).
 
+## Planet look (`game/atmosphere.js`, off by default)
+
+- `?sky=planet` and `?curve=1` work alone or together. A module's `options.<name>` replaces same-named WGSL declarations and adds textures when that look is on; the hooks in the module's plain `shader` are the off behaviour.
+- Both looks are cosmetic and client side. Only render passes may call the hooks: simulation, cursor picking, walking and collisions stay flat. Check after a change that the sim buffers hash the same with both looks on and off.
+- Planet radius 63600 m. The atmosphere tables are bevy's (6360/6500 km), so one world metre is 0.1 atmosphere km. The sun is fixed at the direction `look.js` uses.
+- The tables hold single scattering only and no ozone, so the twilight blue and the dusky horizon are an added term, and clouds come from the painted sky. Neither is physical.
+- The sea march still stops at 320 m, short of the 451 m horizon of a 1.6 m eye. Plant and rock traces are not curved (12 mm at 40 m, 0.2 m at 160 m).
+- Default off: the planet sky did not clearly beat the painted one and adds up to 0.3 ms to `photo`; curvature moves the horizon by only a few pixels.
+
 ## Code rules
 
 No comments in source. Put what the code cannot say in this file.
-
-Porting into the bevy multiplayer game (constraints, state classes, bad-network design): read `docs/PORTING.md` first. The target network benchmark is `docs/NETWORK.md`.

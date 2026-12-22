@@ -3,4 +3,5 @@ export const passes=[
 {shader:'traceSeaGW',target:'hitMapGW'},
 {shader:'keepSeaGW',target:'pastSeaGW',tiers:[1,2]},
 {shader:'photo',target:'surface'},
+{shader:'photoFlameGW',target:'surface',when:'fire',replaces:'photo'},
 {shader:'overlay',target:'display'}]

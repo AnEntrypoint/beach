@@ -9,8 +9,9 @@ import settings from './settings.js';
 import { createScale } from './scale.js';
 import { createStats } from './stats.js';
 import * as navigatorB from '../game/navigatorB.js';
+import { createWoodcraft } from './woodcraft.js';
 
-const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough'];
+const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough', 'atmosphere', 'soft'];
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };
@@ -49,6 +50,7 @@ async function start() {
 
   say('Reading the shore…');
   const [front, ...rest] = await Promise.all(MODULES.map(name => import('../game/' + name + '.js')));
+  const { tickFell, fellFrame } = await import('../game/fell.js');
   const light = pointer.touch || options.fast;
   const [phone, wide] = await Promise.all(['phoneFrame', 'wideFrame'].map(name => import('../game/' + name + '.js')));
   const standIn = phone.passes.map(pass => ({ ...pass, standIn: true }));
@@ -59,18 +61,21 @@ async function start() {
     canvas: screen,
     modules,
     names: MODULES,
-    passes: [...(!light && options.bench ? front.passes.filter(pass => pass.shader !== 'phoneBakeGW') : bakes), ...layout],
+    passes: [...(!light && options.bench ? front.passes.filter(pass => pass.shader !== 'phoneBakeGW') : bakes), ...(options.props ? rest[MODULES.indexOf('soft') - 1].passes : []), ...layout],
     timed: options.timed,
     tier: options.tier,
     small: pointer.touch,
     eager: options.bench !== null,
     generated: options.generated,
+    looks: options.looks,
     progress: (done, total) => say('Building the tide… ' + done + ' of ' + total),
     lost: message => say('The graphics device was lost. Reload the page. ' + message),
   };
   const remote = options.worker ? await connectWorker(screen) : null;
   const machine = remote ? await remote(config) : await createRenderer(config);
   front.setTier(options.tier, options.windowed);
+  const woodcraft = options.woodcraft ? createWoodcraft(boxes, input.controls) : { wishes: () => ({}) };
+  const read = (name, length) => machine.read(name, length);
   globalThis.gpu = gpuApi(modules, machine);
   for (const handler of listeners.gpu) handler();
 
@@ -105,10 +110,13 @@ async function start() {
     front.setSimDt(sim.dt);
     if (sim.run) front.setBank(++ticks % 2 ? 147456 : 0);
     front.step(dt);
+    const burning = !bench && tickFell(dt, { read, view: front.pose(), ...woodcraft.wishes() });
     releaseLockWhenFree();
     for (const handler of listeners.frame) handler(now / 1000, dt);
     flags.clear();
     if (audio.state === 'running') flags.add('audio');
+    if (burning) flags.add('fire');
+    if (!bench) fellFrame(flags);
     machine.render({ size: [width, height], outputSize, flags, skip, sim });
     input.settle();
     report?.(now, width, height, machine.timings);

@@ -28,7 +28,11 @@ The resolution drops by itself, down to 60%, when frames arrive late, and the pi
 | `?quality=sharp` | the original picture at full resolution |
 | `?quality=low` | coarser water, foam and plants, simulation at 30 Hz |
 | `?quality=fast` | the lighter phone renderer |
+| `?sky=planet` | atmosphere-based sky and distance haze |
+| `?curve=1` | draw the curvature of a 63.6 km planet |
 | `?grid=small` | a smaller simulated water window, with thinner foam (low quality only) |
+| `?woodcraft=1` | unfinished tree chopping (F or Axe) and fire (G or Fire) |
+| `?props=1` | unfinished cloth, jelly and floating coconuts |
 | `?assets=generated` | make textures and plants on your device instead of downloading them (sand and sky look simpler) |
 | `?fps=30` | cap the frame rate to save power |
 | `?stats` | frame rate, resolution and GPU time per pass |

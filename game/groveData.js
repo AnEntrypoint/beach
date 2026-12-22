@@ -59,7 +59,7 @@ function* nursery(bins,first=0,end=27){
  return new Float32Array(rows)
 }
 
-const shoreTrees=new Float32Array(2800000)
+export const shoreTrees=new Float32Array(2800000)
 export const plantPack=new Uint32Array(PLANT_PACK_WORDS)
 const model='cdn/value.0f16a3f2cdae43d7033244b502c354f3568cc546ec29bfb9c0d7a78e6e432fb4.bin'
 

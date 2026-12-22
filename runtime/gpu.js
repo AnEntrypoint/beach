@@ -49,17 +49,20 @@ function mipmapper(device) {
   };
 }
 
-export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated }) {
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated, looks = [] }) {
   const timer = timed ? createTimer(device) : null;
   const presenter = createPresenter(device, canvasFormat);
   const sources = modules.map(m => m.shader).filter(Boolean);
   const bufferSpecs = Object.assign({}, ...modules.map(m => m.buffers));
-  const textureSpecs = Object.assign({}, ...modules.map(m => m.textures));
+  const parts = modules.flatMap(m => looks.map(look => m.options?.[look]).filter(Boolean));
+  const textureSpecs = Object.assign({}, ...modules.map(m => m.textures), ...parts.map(p => p.textures));
   const decls = library(sources);
+  for (const part of parts) for (const [name, decl] of library([part.shader])) decls.set(name, decl);
   for (const module of modules) {
     for (const variant of Object.values(module.variants ?? {})) {
       if (variant.needs && !device.features.has(variant.needs)) continue;
       if (variant.tiers && !variant.tiers.includes(tier)) continue;
+      if (variant.storage > device.limits.maxStorageBuffersPerShaderStage) continue;
       for (const [name, decl] of library([variant.shader])) decls.set(name, { ...decl, needs: variant.needs });
     }
   }
@@ -99,6 +102,14 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   };
   const upload = async (name, spec) => {
     if (await uploadCompressed(name, spec)) return;
+    if (spec.raw) {
+      const { size: [width, height], offset } = spec.raw;
+      const texture = device.createTexture({ label: name, size: [width, height], format: spec.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      device.queue.writeTexture({ texture }, await (await asset(spec.source)).arrayBuffer(), { offset, bytesPerRow: width * 8 }, [width, height]);
+      images.set(name, texture.createView());
+      loadedTextures.push(texture);
+      return;
+    }
     const source = small && spec.small ? spec.small : spec.source;
     const bitmap = await createImageBitmap(await (await asset(source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     const texture = device.createTexture({
@@ -215,7 +226,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       return found;
     };
     const every = pass.every?.[tier] ?? 1;
-    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, indirect: pass.indirect };
+    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
   }
 
   let built = 0, sharp = false;
@@ -257,7 +268,8 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   function frame({ output, outputSize, flags, skip, sim }) {
     const scaled = outputSize[0] !== size[0] || outputSize[1] !== size[1];
     const surface = scaled ? presenter.target(size[0], size[1]) : output;
-    const due = step => !skip.has(step.name)
+    const replaced = new Set(steps.map(step => step?.replaces && flags.has(step.when) ? step.replaces : null));
+    const due = step => !skip.has(step.name) && !replaced.has(step.name)
       && !(step.standIn && sharp)
       && (!step.when || flags.has(step.when))
       && (!step.sim || sim.run)

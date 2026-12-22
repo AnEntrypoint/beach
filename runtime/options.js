@@ -16,5 +16,8 @@ export function readOptions(search) {
     cap: Number(query.get('fps')) || 0,
     worker: query.get('worker') !== '0',
     windowed: query.get('grid') === 'small',
+    props: query.get('props') === '1',
+    woodcraft: query.get('woodcraft') === '1',
+    looks: [query.get('sky') === 'planet' && 'sky', query.get('curve') === '1' && 'curve'].filter(Boolean),
   };
 }

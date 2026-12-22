@@ -1,5 +1,6 @@
 on("gpu",()=>{if(pointer.touch){import('./phoneFrame.js')}else{import('./wideFrame.js')}})
 import {panel,panTouch} from './toolsB.js'
+import {slide} from './walk.js'
 import './eye.js'
 import './tide.js'
 import './arrival.js'
@@ -12,6 +13,7 @@ export function setTier(tier,windowed){hand[44]=tier;hand[47]=Number(windowed)}
 export function setBank(bank){hand[46]=bank}
 export function urgent(){return hand[12]!==0||hand[15]!==0}
 export function setSimDt(value){hand[45]=value}
+export function pose(){return {x,z,yaw,tilt}}
 export const buffers={
 
 pathChangeGW:()=>9072*4,dryBlocksGW:()=>29952*4,liveColsGW:()=>145152*4,
@@ -62,9 +64,9 @@ a.look.locked=mode===0&&!pointer.touch
 if(mode===0&&age>dt){yaw=-a.look.turn;tilt=-a.look.tilt}
 yaw+=dt*1.8*(Number(a.right.held)-Number(a.left.held));tilt+=dt*1.35*(Number(a.down.held)-Number(a.up.held));tilt=Math.min(1.558,Math.max(-1.558,tilt));
 wadeB=Math.min(1,Math.hypot(a.move.forward,a.move.right));stride+=dt*3*wadeB;if(stride>.62){stride=0;foot=-foot;stamp=foot;pulseB=.115}
-let s=Math.sin(yaw),c=Math.cos(yaw);x+=dt*3*(c*a.move.right+s*a.move.forward);z+=dt*3*(s*a.move.right-c*a.move.forward);reset=+(a.reset.pressed||pick===3)
+let s=Math.sin(yaw),c=Math.cos(yaw);[x,z]=slide(x,z,x+dt*3*(c*a.move.right+s*a.move.forward),z+dt*3*(s*a.move.right-c*a.move.forward));reset=+(a.reset.pressed||pick===3)
 if(typeof music!=="undefined"&&music){music.stop(.25);music=null}const pan=mode!==0&&pointer.down?panTouch():null;if(pan){yaw+=pan.dx*.004;tilt=Math.min(1.558,Math.max(-1.558,tilt+pan.dy*.004))}else if(pointer.down){if(pointer.buttons===2||mode===0){if(pressed&&mode!==0){yaw+=pointer.dx*.004;tilt=Math.min(1.558,Math.max(-1.558,tilt+pointer.dy*.004))}}else dig=a.raise.held?1:mode}if(a.brush.held&&mode!==0&&!pointer.down){centerBrush=true;dig=a.raise.held?1:mode}hearSurf(centerBrush||pointer.down||pick>=0||wadeB>0||a.tool.pressed||reset||a.left.held||a.right.held,stamp,dig,x,z,dt);pressed=pointer.down;a.look.turn=-yaw;a.look.tilt=-tilt}
-hand[31]=380032;hand[30]=hand[45]||dt;hand[29]=.18;hand[28]=2.6;hand[27]=2;hand[26]=.14;hand[24]=2.8;hand[25]=.86;hand[23]=1;for(const s of having("surfBreak")){hand[31]=Math.round(s.surfBreak.highlight.value*1000)*1000+Math.round(s.surfBreak.shimmer.value*100);hand[27]=s.surfBreak.waveSize.value;hand[23]=s.surfBreak.curl.value;hand[25]=s.surfBreak.smoothness.value;}hand[20]=1;for(const s of having("beachGrip"))hand[20]=s.beachGrip.grip.value;hand[19]=1;hand[18]=1;hand[21]=1.125;hand[22]=0;hand[35]=.85;hand[34]=.000030517578125;hand[33]=.5;hand[32]=.96;for(const s of having("foamRush")){hand[32]=s.foamRush.patchiness.value;hand[33]=s.foamRush.thinPace.value;hand[34]=s.foamRush.broadPace.value;hand[35]=s.foamRush.patchSmooth.value;hand[18]=s.foamRush.speed.value;hand[21]=s.foamRush.morph.value;hand[22]=s.foamRush.warp.value;hand[24]=s.foamRush.crashFizz.value;hand[26]=s.foamRush.shoreRoll.value;hand[28]=s.foamRush.linger.value;hand[29]=s.foamRush.motionResponse.value+Math.round(s.foamRush.slowWater.value*100)*2;}for(const tune of having("surfBreak"))hand[29]+=256*Math.round(100*tune.surfBreak.independence.value);hand[17]=1;hand[16]=4;for(const t of having("popSpeed"))hand[16]=t.popSpeed.rate.value;hand.set([centerBrush?.5:pointer.x/canvas.width,centerBrush?.5:pointer.y/canvas.height,dig,canvas.width/canvas.height,age,mode,canvas.width,canvas.height,x,z,yaw,tilt,stamp,pulseB*foot,wadeB,reset]);hand[36]=Math.fround(Math.sin(hand[10]));hand[37]=Math.fround(Math.cos(hand[10]));hand[38]=Math.fround(Math.sin(hand[11]));hand[39]=Math.fround(Math.cos(hand[11]));hand[40]=route;hand[42]=+pointer.touch;gpu.writeBuffer(hand)}
+hand[31]=380032;hand[30]=hand[45]||dt;hand[29]=.18;hand[28]=2.6;hand[27]=2;hand[26]=.14;hand[24]=2.8;hand[25]=.86;hand[23]=1;for(const s of having("surfBreak")){hand[31]=Math.round(s.surfBreak.highlight.value*1000)*1000+Math.round(s.surfBreak.shimmer.value*100);hand[27]=s.surfBreak.waveSize.value;hand[23]=s.surfBreak.curl.value;hand[25]=s.surfBreak.smoothness.value;}hand[20]=1;for(const s of having("beachGrip"))hand[20]=s.beachGrip.grip.value;hand[19]=1;hand[18]=1;hand[21]=1.125;hand[22]=0;hand[35]=.85;hand[34]=.000030517578125;hand[33]=.5;hand[32]=.96;for(const s of having("foamRush")){hand[32]=s.foamRush.patchiness.value;hand[33]=s.foamRush.thinPace.value;hand[34]=s.foamRush.broadPace.value;hand[35]=s.foamRush.patchSmooth.value;hand[18]=s.foamRush.speed.value;hand[21]=s.foamRush.morph.value;hand[22]=s.foamRush.warp.value;hand[24]=s.foamRush.crashFizz.value;hand[26]=s.foamRush.shoreRoll.value;hand[28]=s.foamRush.linger.value;hand[29]=s.foamRush.motionResponse.value+Math.round(s.foamRush.slowWater.value*100)*2;}for(const tune of having("surfBreak"))hand[29]+=256*Math.round(100*tune.surfBreak.independence.value);hand[17]=1;hand[16]=4;for(const t of having("popSpeed"))hand[16]=t.popSpeed.rate.value;hand.set([centerBrush?.5:pointer.x/canvas.width,centerBrush?.5:pointer.y/canvas.height,dig,canvas.width/canvas.height,age,mode,canvas.width,canvas.height,x,z,yaw,tilt,stamp,pulseB*foot,wadeB,reset]);hand[36]=Math.fround(Math.sin(hand[10]));hand[37]=Math.fround(Math.cos(hand[10]));hand[38]=Math.fround(Math.sin(hand[11]));hand[39]=Math.fround(Math.cos(hand[11]));hand[40]=route;hand[41]=pointer.down?pointer.buttons||1:0;hand[42]=+pointer.touch;gpu.writeBuffer(hand)}
 import './beach.js'
 import './look.js'
 import './pocket.js'
@@ -154,9 +156,12 @@ export const passes=[
 {shader:'plantRoots',target:'rootStock'},
 {shader:'shadowTestGW',count:768},
 {shader:'cacheWoodGW',count:393216},
+{shader:'cacheFelledGW',count:393216,when:'felled',replaces:'cacheWoodGW',late:true},
 {shader:'rememberWoodGW',count:1829},
 
 {shader:'traceGrove',target:'groveView'},
+{shader:'traceFelledGW',target:'groveView',when:'felled',replaces:'traceGrove',late:true},
+{shader:'traceFlameGW',target:'flameView',when:'fire'},
 {shader:'rememberBedGW',count:6144},
 {shader:'bedStampGW',count:1},
 {shader:'phoneBakeGW',target:'phoneTopGW'},

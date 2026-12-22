@@ -169,7 +169,7 @@ fn computeEyeGW()->vec3f{let a=controls[2];let uv=(a.xy-gridB()+16.)*12.-.5;let 
  return vec3f(a.x,1.55+max(.55*smoothstep(4.,14.,-a.y),mix(bed(a.xy),ground,.9)),a.y);}
 fn tideStep(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);if i==147458u{return alignedshore[147457u];}if i==147457u{return vec4f(gridB(),2.,0.);}let old=priorBedGW(min(i,147455u));
 let t=controls[1].x;let m=controls[0];let e=vec3f(controls[2].x,1.55+max(0.,priorBedGW(idx(vec2i((controls[2].xy-gridB()+16.)*12.))).x),controls[2].y);let ray=viewRay(m.xy);let tool=alignedshore[147456u];
-if i==147456u{var l=clamp(e.y/max(.06,-ray.y),0.,21.);for(var k=0;k<5;k++){let p=e.xz+ray.xz*l;let b=priorBedGW(idx(vec2i((p-gridB()+16.)*12.)));l=clamp((e.y-max(b.x,b.x+b.y))/max(.06,-ray.y),0.,21.);}return vec4f(e.xz+ray.xz*l,m.z,t);}
+if i==147456u{var l=clamp(e.y/max(.06,-ray.y),0.,21.);for(var k=0;k<5;k++){let p=e.xz+ray.xz*l;let b=priorBedGW(idx(vec2i((p-gridB()+16.)*12.)));l=clamp((e.y-max(b.x,b.x+b.y))/max(.06,-ray.y),0.,21.);}return vec4f(e.xz+ray.xz*l,select(m.z,0.,softHeldGW()),t);}
 let j=vec2i(i32(i%N),i32(i/N));let p=(vec2f(j)+.5)/12.-16.+gridB();
 if tool.w==0.||controls[3].w>0.||alignedshore[147457u].z!=2.{let b=bed(p);let ocean=initialSeaGW(p,t).x;return vec4f(b,max(0.,ocean-b),1.-smoothstep(.22,.41,b),0.);}
 
