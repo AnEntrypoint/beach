@@ -77,16 +77,24 @@ fn anchorGW(id:u32)->vec3f{
   return vec3f(dx,10.8+2.7*sin(f*6.85+dx*.19)+2.*stray,select(.73,1.97,id==54u||id==55u));}
  return vec3f(x+14.*roam.x,z,size);}
 
-fn obstacleGW(p:vec2f)->f32{
- if p.y<5.8{return 0.;}
- var top=0.;
+fn obstacleGW(p:vec2f)->f32{return obstacleHitGW(p).x;}
+fn obstacleAxisGW(a:vec3f)->vec2f{let turn=6.28*diceLL(floor(a.xy*64.)/64.+17.);return vec2f(cos(turn),sin(turn));}
+fn obstacleRimGW(id:u32,k:u32)->vec2f{
+ let a=anchorGW(id);let axis=obstacleAxisGW(a);let angle=.7853982*f32(k)+.3926991;let c=cos(angle);let s=sin(angle);
+ let local=select(vec2f(.52*c,.57*s),vec2f(.34*sign(c)+.23*c,.02+.23*s),id>=54u);
+ return a.xy+a.z*(local.x*axis+local.y*vec2f(-axis.y,axis.x));}
+fn obstacleHitGW(p:vec2f)->vec2f{
+ if p.y<5.8{return vec2f(0.);}
+ var top=0.;var owner=0u;
  for(var id=select(54u,48u,p.y>11.);id<select(60u,54u,p.y>17.);id++){
   let a=anchorGW(id);let d=p-a.xy;if dot(d,d)>.45*a.z*a.z{continue;}
-  let turn=6.28*diceLL(floor(a.xy*64.)/64.+17.);let axis=vec2f(cos(turn),sin(turn));
+  let axis=obstacleAxisGW(a);
   let local=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)))/a.z;
-  if id>=54u{let r=length(vec2f(max(abs(local.x)-.34,0.),local.y-.02))/.19;top=max(top,.2*a.z*sqrt(max(0.,1.-r*r)));}
-  else{let r=length(local/vec2f(.46,.5));top=max(top,.36*a.z*sqrt(max(0.,1.-r*r)));}}
- return top;}
+  var rise=0.;
+  if id>=54u{let r=length(vec2f(max(abs(local.x)-.34,0.),local.y-.02))/.19;rise=.2*a.z*sqrt(max(0.,1.-r*r));}
+  else{let r=length(local/vec2f(.46,.5));rise=.36*a.z*sqrt(max(0.,1.-r*r));}
+  if rise>top{top=rise;owner=id;}}
+ return vec2f(top,f32(owner));}
 fn latticeLandGW(c:vec2i)->f32{
  var h=(bitcast<u32>(c.x)*0x8da6b343u)^(bitcast<u32>(c.y)*0xd8163841u);
  h=(h^(h>>16u))*0x7feb352du;h=(h^(h>>15u))*0x846ca68bu;
@@ -122,11 +130,14 @@ fn cragGW(q:vec3f,n:vec3f,l:f32)->vec3f{
  return (across*w.x+flat_*w.y+along*w.z)*vec3f(1.5,1.34,1.14);}
 fn groundGW(sand:vec3f,q:vec3f,n:vec3f,l:f32,t:f32)->vec3f{
  if q.z<10.{return sand;}
+ return groundLitGW(sand,q,n,l,shadeB(q.xz,t));}
+fn groundLitGW(sand:vec3f,q:vec3f,n:vec3f,l:f32,shade:f32)->vec3f{
+ if q.z<10.{return sand;}
  let steep=smoothstep(.13,.34,1.-n.y+.07*(noiseLandGW(q.xz/2.6)-.5))*smoothstep(31.,44.,q.z);
  let turf=vegetationGW(q.xz);
  if turf<=0.&&steep<=0.{return sand;}
  let sun=normalize(vec3f(.27,.46,-.93));
- let lit=(.33+1.12*max(0.,dot(n,sun)))*mix(vec3f(.2,.2,.24),vec3f(1.),shadeB(q.xz,t))*mix(vec3f(.86,.9,1.08),vec3f(1.12,1.,.86),smoothstep(.1,.7,dot(n,sun)));
+ let lit=(.33+1.12*max(0.,dot(n,sun)))*mix(vec3f(.2,.2,.24),vec3f(1.),shade)*mix(vec3f(.86,.9,1.08),vec3f(1.12,1.,.86),smoothstep(.1,.7,dot(n,sun)));
  var col=sand;
  if turf>0.{
   let soil=turfGW(q.xz,l);
