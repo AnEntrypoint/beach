@@ -1,18 +1,3 @@
-export const variants={
-compactRippleGW:{tiers:[1,2],shader:`
-var<storage,read> capillary:array<vec2u>;
-fn byteFlowGW(v:vec2f)->u32{return pack4x8snorm(vec4f(v/8.,0.,0.))&65535u;}
-fn flowByteGW(c:u32)->vec2f{return unpack4x8snorm(c).xy*8.;}
-fn keptFlowGW(v:vec2f)->vec2f{return flowByteGW(byteFlowGW(v));}
-fn openCapGW(c:vec2u)->vec4f{return vec4f(bitcast<f32>(c.x),unpack2x16float(c.y).x,flowByteGW(c.y>>16u));}
-fn capGW(i:u32)->vec4f{return openCapGW(capillary[i]);}
-fn capStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=wavelet(openCapGW(old),i,dt);return vec2u(bitcast<u32>(v.x),(pack2x16float(vec2f(v.y,0.))&65535u)|(byteFlowGW(v.zw)<<16u));}
-`},
-compactOpticsGW:{tiers:[1,2],shader:`
-var<storage,read_write> optics:array<vec2u>;
-fn opGetGW(i:u32)->vec4f{let a=optics[i];let z=bitcast<f32>(a.y);return vec4f(unpack2x16float(a.x),abs(z),select(0.,1.,z>0.));}
-fn opPutGW(i:u32,v:vec4f){optics[i]=vec2u(pack2x16float(v.xy),bitcast<u32>(select(-v.z,v.z,v.w>.5)));}
-`}}
 export const shader=`
 fn wrapRippleB(j:vec2i)->vec2i{
  let a=j%768;return select(a,a+768,a<vec2i(0));}

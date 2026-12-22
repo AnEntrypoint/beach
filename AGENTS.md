@@ -35,13 +35,15 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 
 ## Performance
 
+- The owner saw foam advance look more gridlike after 16-bit and 10-bit buffer packing, and called separate sand grain particles naive. Both were removed; do not reintroduce either without the owner asking.
+- Foam coverage lookups are bent by under one cell (`raggedGW` in `look.js`) so the foam edge does not follow grid lines.
+- The owner wants the low tier to look as close to high as possible.
+
 - The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
 - Quality tier: `tierGW()` in WGSL, `controls[11]` = tier, sim dt, air bank, small grid. 0 is the original picture; 1 is the default; 2 is low.
 - The owner accepts differences under 5%. Compare tier 0 screenshots of `?bench=1`, `?bench=2` and `?bench=5` against the previous commit; two runs of one route are identical. Look at tiers 1 and 2 by eye.
 - A buffer pass marked `inPlace:true` writes the current copy, so its buffer is not doubled; its function must never read its own target. `strandState` lives inside `drawnSeaGW`, which nothing reads between the first wave stage and its rewrite.
-- Packed buffer variants (tiers 1 and 2) would move the tier 0 sea by over 5%, so they stay off tier 0.
 - Plant data is quantised on every tier; measured difference on tier 0 is 0.00%.
-- Grains (`game/grains.js`) are visual only and never write `shore`. They need 9 storage buffers, so a device limited to 8 does not draw them.
 - Generated textures differ from the files by 6% on sand, so files are the default.
 - A pass may set `every` (per tier), `tiers`, `when`, `sim` or `indirect`. `sim` passes run on the fixed tick (60 Hz, 30 Hz on tier 2), and anything that alternates between frames has to follow that tick.
 - `keepGW` holds -1 for "not sampled". `opticsSeenGW` holds the last run's wet flags and grid origin, which keeps skipped optics tiles zero. `listOpticsGW`, `markOpticsGW` and `wetOpticsGW` share one `every` cadence.

@@ -318,7 +318,7 @@ let bottom=gritB(floorPt,l)*vec3f(.54,.67,.73)*(1.+(focus-1.)*.97*(1.-.82*silt)*
 let glow=vec3f(.105,.14,.10)*max(0.,focus-1.)*exp(-len*1.8)*(1.-.85*foam)*(1.-.7*silt)*smoothstep(.025,.12,depthW);
 return scatter+throughput*bottom+glow;}
 fn foamHeadGW(point:vec2f)->f32{
- let grid=(point-gridB()+16.)*12.-.5;
+ let grid=(raggedGW(point)-gridB()+16.)*12.-.5;
  let i=vec2i(floor(grid));let w=fract(grid);let a=vec2i(1,0);
  return mix(mix(coastView[172032u+idx(i)].x,coastView[172032u+idx(i+a)].x,w.x),mix(coastView[172032u+idx(i+a.yx)].x,coastView[172032u+idx(i+1)].x,w.x),w.y);}
 fn washClassGW(c:vec2i)->vec4f{let k=vec2u(clamp(c,vec2i(0),vec2i(383)))/8u;return coastView[1761508u+k.x+48u*k.y];}
@@ -326,8 +326,9 @@ fn gasB(p:vec2f)->vec4f{return gasEdgeGW(p,coastBlendB(p));}
 fn gasEdgeGW(p:vec2f,edge:f32)->vec4f{
  let u=(p-gridB()+16.)*12.-.5;let c=vec2i(floor(u));let f=fract(u);
  if washClassGW(c).w<2.{return vec4f(0.);}return gasKnownGW(p,edge);}
+fn raggedGW(p:vec2f)->vec2f{return p+.045*vec2f(sin(p.y*17.3+2.1*sin(p.x*7.9))+.5*sin(p.x*29.+p.y*21.),sin(p.x*15.1+2.3*sin(p.y*9.3))+.5*sin(p.y*27.-p.x*19.));}
 fn gasKnownGW(p:vec2f,edge:f32)->vec4f{
- let u=(p-gridB()+16.)*12.-.5;let c=vec2i(floor(u));let f=fract(u);
+ let u=(raggedGW(p)-gridB()+16.)*12.-.5;let c=vec2i(floor(u));let f=fract(u);
  return mix(mix(foamNowGW(idx(c)),foamNowGW(idx(c+vec2i(1,0))),f.x),mix(foamNowGW(idx(c+vec2i(0,1))),foamNowGW(idx(c+1)),f.x),f.y)*(1.-edge);}
 
 fn filmB(uv:vec2f,height:f32,fill:f32,change:f32,pressure:f32,ageB:f32,px:f32)->vec4f{
@@ -699,8 +700,8 @@ fn photo(p:Pixel)->vec4f{
  let submergedGW=recorded.w>.5;
  let foregroundGW=textureSampleLevel(groveView,nearestSampler,p.uv,0.);
  let vignetteGW=1.-.24*dot(p.uv-.5,p.uv-.5);let glareGW=vec3f(.095,.045,.012)*pow(max(0.,dot(r,sun)),18.);
- if foregroundGW.w>.01&&foregroundGW.w<min(select(160.,l,hit),179.){return vec4f((grainOverGW(foregroundGW.rgb,p.uv)+glareGW)*vignetteGW,1.);}
- if !hit&&!submergedGW{return vec4f((grainOverGW(skyB(r),p.uv)+glareGW)*vignetteGW,1.);}
+ if foregroundGW.w>.01&&foregroundGW.w<min(select(160.,l,hit),179.){return vec4f((foregroundGW.rgb+glareGW)*vignetteGW,1.);}
+ if !hit&&!submergedGW{return vec4f((skyB(r)+glareGW)*vignetteGW,1.);}
  var col=vec3f(0.);
  if !hit{col=skyB(r);}
 if hit{
@@ -1067,4 +1068,4 @@ if hit&&l>31.{let seaFade=mix(smoothstep(31.,81.,l),smoothstep(78.,284.,l),smoot
  let sunbeam=cloudB(r.xz*9.+r.y*4.+t*.4);
  var window=vec3f(0.);if r.y>.54{window=skyB(refract(r,vec3f(0.,-1.,0.),1.325))*smoothstep(.54,.99,r.y);}
  col=mix(underwater*(.87+.47*sunbeam),col*.74+window*.42,exp(-distGW*vec3f(3.,.91,.82)));}
-col=fallenGW(col,e,r,select(160.,l,hit));return vec4f((grainOverGW(col,p.uv)+glareGW)*vignetteGW,1.);}`
+col=fallenGW(col,e,r,select(160.,l,hit));return vec4f((col+glareGW)*vignetteGW,1.);}`

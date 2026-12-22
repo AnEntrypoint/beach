@@ -10,7 +10,7 @@ import { createScale } from './scale.js';
 import { createStats } from './stats.js';
 import * as navigatorB from '../game/navigatorB.js';
 
-const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough', 'grains'];
+const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough'];
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };

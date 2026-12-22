@@ -1,10 +1,3 @@
-export const variants={
-compactDriveGW:{tiers:[1,2],shader:`
-var<storage,read> foamDrive:array<vec2u>;
-fn fdGW(i:u32)->vec4f{let a=foamDrive[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-fn fdStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=driveFoam(openDriveGW(old),i,dt);return vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
-fn openDriveGW(a:vec2u)->vec4f{return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-`}}
 export const shader=`
 fn foamFlowB(i:u32,speed:f32)->vec2f{
  let depthB=shore[i].y; if depthB<=.002{return vec2f(0.);}

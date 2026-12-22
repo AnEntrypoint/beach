@@ -60,7 +60,6 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     for (const variant of Object.values(module.variants ?? {})) {
       if (variant.needs && !device.features.has(variant.needs)) continue;
       if (variant.tiers && !variant.tiers.includes(tier)) continue;
-      if (variant.storage > device.limits.maxStorageBuffersPerShaderStage) continue;
       for (const [name, decl] of library([variant.shader])) decls.set(name, { ...decl, needs: variant.needs });
     }
   }

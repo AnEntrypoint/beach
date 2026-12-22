@@ -1,45 +1,6 @@
 import './swash.js'
 import './ripples.js'
 export const variants={
-compactJetGW:{tiers:[1,2],shader:`
-var<storage,read_write> jetWater:array<vec2u>;
-fn jwGetGW(i:u32)->vec4f{let a=jetWater[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-fn jwPutGW(i:u32,v:vec4f){jetWater[i]=vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
-`},
-compactPressureGW:{tiers:[1,2],shader:`
-var<storage,read_write> flux3B:array<vec2u>;
-fn fxGetGW(i:u32)->vec4f{let a=flux3B[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-fn fxPutGW(i:u32,v:vec4f){flux3B[i]=vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
-`},
-compactSheetGW:{tiers:[1,2],shader:`
-var<storage,read_write> sheetFluxGW:array<vec2u>;
-fn shGetGW(i:u32)->vec4f{let a=sheetFluxGW[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-fn shPutGW(i:u32,v:vec4f){sheetFluxGW[i]=vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
-`},
-compactCentroidGW:{tiers:[1,2],shader:`
-var<storage,read_write> centroidNowB:array<u32>;
-var<storage,read_write> centroidPastB:array<u32>;
-fn tripleGW(v:vec3f)->u32{let q=vec3u(round(clamp(v/.46,vec3f(-1.),vec3f(1.))*511.)+512.);return q.x|(q.y<<10u)|(q.z<<20u);}
-fn untripleGW(c:u32)->vec3f{return (vec3f(vec3u(c&1023u,(c>>10u)&1023u,c>>20u))-512.)*(.46/511.);}
-fn cnGetGW(i:u32)->vec3f{return untripleGW(centroidNowB[i]);}
-fn cnPutGW(i:u32,v:vec3f){centroidNowB[i]=tripleGW(v);}
-fn offGetGW(i:u32)->vec3f{return untripleGW(centroidPastB[i]);}
-fn offPutGW(i:u32,v:vec3f){centroidPastB[i]=tripleGW(v);}
-fn packLayerGW(a:f32)->u32{let high=floor(a/1024.);let q=vec2u(round(vec2f(high,a-high*1024.)*(255./1023.)));return (q.x<<8u)|q.y;}
-fn unpackLayerGW(c:u32)->f32{let q=round(vec2f(f32((c>>8u)&255u),f32(c&255u))*(1023./255.));return q.x*1024.+q.y;}
-fn ptGetGW(i:u32)->vec4f{let a=centroidPastB[2u*i];let b=centroidPastB[2u*i+1u];return vec4f(unpackLayerGW(a&65535u),unpackLayerGW(a>>16u),unpackLayerGW(b&65535u),unpackLayerGW(b>>16u));}
-fn ptPutGW(i:u32,v:vec4f){centroidPastB[2u*i]=packLayerGW(v.x)|(packLayerGW(v.y)<<16u);centroidPastB[2u*i+1u]=packLayerGW(v.z)|(packLayerGW(v.w)<<16u);}
-`},
-compactPushGW:{tiers:[1,2],shader:`
-var<storage,read> filmPush:array<vec2u>;
-fn fpGW(i:u32)->vec4f{let a=filmPush[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-fn fpStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=stepPush(vec4f(0.),i,dt);return vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
-`},
-compactMixGW:{tiers:[1,2],shader:`
-var<storage,read> breakerMix:array<vec2u>;
-fn bmGW(i:u32)->vec4f{let a=breakerMix[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
-fn bmStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=crashB(vec4f(0.),i,dt);return vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
-`},
 shareLiveGW:{needs:'subgroups',shader:'fn shareLiveGW(bit:u32){let merged=subgroupOr(bit);if subgroupElect()&&merged!=0u{atomicOr(&carryLiveGW,merged);}}'},
 shareChangeGW:{needs:'subgroups',shader:'fn shareChangeGW(slot:u32,bit:u32){let merged=subgroupOr(vec2u(select(0u,bit,slot==0u),select(0u,bit,slot==1u)));if subgroupElect(){if merged.x!=0u{atomicOr(&firstChangeGW[0],merged.x);}if merged.y!=0u{atomicOr(&firstChangeGW[1],merged.y);}}}'}}
 export const shader=`

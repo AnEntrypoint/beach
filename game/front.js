@@ -4,7 +4,6 @@ import './eye.js'
 import './tide.js'
 import './arrival.js'
 import {hearSurf} from './breakers.js'
-import {simPasses as grainSimPasses} from './grains.js'
 const hand=new Float32Array(48)
 
 let route=0
@@ -145,7 +144,6 @@ export const passes=[
 
 {sim:true,shader:'packCoast',count:295018},
 
-...grainSimPasses,
 {shader:'classifyWashGW',count:2304},
 {shader:'prepareViewGW',count:1},
 {shader:'boundSeaGW',count:1024},
