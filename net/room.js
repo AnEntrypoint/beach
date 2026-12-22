@@ -1,0 +1,172 @@
+import { createSession } from './protocol.js';
+import { openTransport } from './transport.js';
+import { figureData, MAX_FIGURES, FIGURE_STRIDE } from '../game/figures.js';
+import { ground, trees } from '../game/walk.js';
+
+const DAB_SECONDS = 0.25;
+const SLOTS = 15;
+const SETTLE_FRAMES = 30;
+const SWIM = [[0.85, 0.16, 0.1], [0.04, 0.42, 0.5], [0.93, 0.6, 0.06], [0.12, 0.45, 0.17], [0.55, 0.12, 0.42], [0.1, 0.2, 0.7], [0.9, 0.86, 0.74], [0.9, 0.3, 0.42]];
+
+const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const standingHeight = (x, z) => Math.max(0.55 * smooth(4, 14, -z), ground(x, z));
+
+const nostrBundle = () => new Promise((resolve, reject) => {
+  if (globalThis.NostrTools) return resolve(globalThis.NostrTools);
+  const script = document.createElement('script');
+  script.src = new URL('../vendor/nostr-tools/nostr.bundle.js', import.meta.url);
+  script.onload = () => resolve(globalThis.NostrTools);
+  script.onerror = () => reject(new Error('nostr-tools did not load'));
+  document.head.appendChild(script);
+});
+
+function createBadge() {
+  const badge = document.body.appendChild(document.createElement('div'));
+  badge.id = 'room';
+  badge.style.cssText = 'position:fixed;right:8px;top:8px;padding:4px 10px;background:#0007;color:#ffedc2;font:12px/1.4 ui-monospace,monospace;border-radius:10px;pointer-events:none';
+  return badge;
+}
+
+export function joinRoom({ name, relay, front, fell, read }) {
+  const session = createSession({ id: crypto.getRandomValues(new Uint32Array(1))[0] || 1, now: () => performance.now() });
+  const badge = createBadge();
+  const handlers = new Map();
+  const strikes = [];
+  let queue = [], link = null, status = 'connecting', frames = 0, hold = 0, wipe = false;
+  let dug = 0, sign = 0, cursor = null, reading = false, wasReset = false, last = null, labelled = 0;
+
+  const rewind = () => { queue = session.live().filter(event => event.type === 'dig').map(dab); wipe = true; };
+  const dab = event => ({ x: event.x, z: event.z, sign: Math.sign(event.tilt), rest: event.power / 100 });
+
+  nostrBundle().then(nostrTools => openTransport({
+    nostrTools, room: name,
+    relays: relay ? [relay] : null,
+    iceServers: relay && /^wss?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(relay + '/') ? [] : null,
+    onData: (key, bytes) => session.receive(key, bytes),
+    onPeer: key => session.addPeer(key),
+    onGone: key => session.removePeer(key),
+  })).then(opened => {
+    link = opened;
+    status = 'open';
+  }).catch(error => {
+    status = 'offline';
+    console.error('room: ' + error.message);
+  });
+  const pump = setInterval(() => link && session.update(link.send), 50);
+  addEventListener('pagehide', () => { clearInterval(pump); link?.close(); });
+  front.shiftSpawn((session.id % 9 - 4) * 0.7);
+
+  function take(event) {
+    if (event.type === 'dig') queue.push(dab(event));
+    else if (event.type === 'reset' || event.type === 'rebuild') rewind();
+    else if (handlers.has(event.type)) handlers.get(event.type)(event, { age: session.time() - event.time / 1000 });
+    else strikes.push(event);
+  }
+
+  function brushes(sim) {
+    if (hold > 0) { hold--; return []; }
+    if (!sim.run || frames < SETTLE_FRAMES) return [];
+    const burst = queue.length > SLOTS;
+    const out = [];
+    for (const item of queue.slice(0, SLOTS)) {
+      const seconds = burst ? item.rest : Math.min(item.rest, sim.dt);
+      item.rest -= seconds;
+      out.push([item.x, item.z, item.sign * seconds]);
+    }
+    queue = queue.filter(item => item.rest > 1e-4);
+    return out;
+  }
+
+  function before(sim) {
+    for (const event of session.drain()) take(event);
+    while (strikes.length && trees.length) {
+      const event = strikes.shift();
+      const view = { x: event.x, z: event.z, yaw: event.yaw, tilt: event.tilt };
+      if (event.type === 'damage') fell.chop(view);
+      else fell.ignite(view);
+    }
+    if (wipe) {
+      front.setRoom(session.time(), true, []);
+      wipe = false;
+      hold = 4;
+    } else front.setRoom(session.time(), false, brushes(sim));
+  }
+
+  function dig(sim, digging) {
+    if (digging && !reading) {
+      reading = true;
+      read('netToolGW', 16).then(bytes => {
+        const [x, z, held] = new Float32Array(bytes);
+        if (held) cursor = { x, z };
+        reading = false;
+      }, () => { reading = false; });
+    }
+    if (dug > 0 && (dug >= DAB_SECONDS || Math.sign(digging) !== sign) && cursor) {
+      session.emit('dig', { ...cursor, tilt: sign, power: dug * 100 });
+      dug = 0;
+    }
+    if (digging && sim.run) {
+      sign = Math.sign(digging);
+      dug = Math.min(1, dug + sim.dt);
+    }
+    if (!digging && !dug) cursor = null;
+  }
+
+  function figures(flags) {
+    let count = 0;
+    for (const player of session.players()) {
+      if (count === MAX_FIGURES || player.presence <= 0) continue;
+      const at = (1 + count * FIGURE_STRIDE) * 4;
+      figureData.set([player.x, standingHeight(player.x, player.z), player.z, player.yaw,
+        player.travelled * 4.2 % (Math.PI * 2000), Math.min(1, player.speed / 2.6), player.digging ? 1 : 0, player.presence,
+        ...SWIM[player.id % SWIM.length], (player.id >>> 8) % 100 / 100], at);
+      count++;
+    }
+    figureData[0] = count;
+    if (count) {
+      flags.add('peers');
+      gpu.writeBuffer(figureData);
+    }
+  }
+
+  function after(sim, flags) {
+    frames++;
+    const state = front.netState();
+    const pose = front.pose();
+    const moving = Boolean(last) && Math.hypot(pose.x - last.x, pose.z - last.z) > 0.001;
+    last = pose;
+    session.setSelf({ ...pose, moving, digging: Boolean(state.digging) });
+    if (state.reset && !wasReset) {
+      queue = [];
+      dug = 0;
+      session.emit('reset');
+    }
+    wasReset = Boolean(state.reset);
+    dig(sim, state.digging);
+    figures(flags);
+    const time = performance.now();
+    if (time - labelled > 500) {
+      labelled = time;
+      const others = session.players();
+      const rtt = others.length ? ' · ' + Math.round(Math.max(...others.map(player => player.rtt))) + ' ms' : '';
+      badge.textContent = name + ' · ' + (status === 'open' ? others.length + (others.length === 1 ? ' other' : ' others') : status) + rtt;
+      badge.dataset.stats = JSON.stringify({ ...session.stats, events: session.size(), hash: session.hash(), time: Math.round(session.time()) });
+    }
+  }
+
+  function strike({ chopNow, igniteNow }, view) {
+    if (chopNow) session.emit('damage', view);
+    if (igniteNow) session.emit('ignite', view);
+  }
+
+  const api = {
+    emit: (type, data) => session.emit(type, data),
+    on: (type, handler) => handlers.set(type, handler),
+    hash: () => session.hash(),
+    time: () => session.time(),
+    players: () => session.players(),
+    stats: session.stats,
+  };
+
+  return { before, after, strike, api };
+}

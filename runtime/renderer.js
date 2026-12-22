@@ -1,7 +1,8 @@
 import { createDevice, createMachine } from './gpu.js';
+import { cachedFetch } from './cache.js';
 
 export const asset = async path => {
-  const response = await fetch(new URL('../game/' + path, import.meta.url));
+  const response = await cachedFetch(new URL('../game/' + path, import.meta.url));
   if (!response.ok) throw new Error(path + ' answered ' + response.status);
   return response;
 };

@@ -31,6 +31,7 @@ The resolution drops by itself, down to 60%, when frames arrive late, and the pi
 | `?sky=planet` | atmosphere-based sky and distance haze |
 | `?curve=1` | draw the curvature of a 63.6 km planet |
 | `?grid=small` | a smaller simulated water window, with thinner foam (low quality only) |
+| `?room=name` | share the beach with everyone else who opens the same name (see below) |
 | `?woodcraft=1` | unfinished tree chopping (F or Axe) and fire (G or Fire) |
 | `?props=1` | unfinished cloth, jelly and floating coconuts |
 | `?assets=generated` | make textures and plants on your device instead of downloading them (sand and sky look simpler) |
@@ -41,10 +42,23 @@ The resolution drops by itself, down to 60%, when frames arrive late, and the pi
 
 They combine, for example `?quality=sharp&stats`.
 
+## Play together
+
+Open the page with `?room=some-long-name` on two or more devices. You see each other, and digging, building, reset, chopping and fire are shared. The sea runs on a shared clock and costs no bandwidth. Peers connect directly over WebRTC, found through public Nostr relays, so anyone who knows the name can join and see your network address.
+
+To try it with two windows and a local relay, with `ws` installed in a wireweave checkout next to this folder:
+
+```sh
+node tools/relay.mjs ../wireweave 7777
+python3 -m http.server 8000
+```
+
+Then open `http://localhost:8000/?room=cove&relay=ws://127.0.0.1:7777` in two windows side by side (a hidden tab updates only once a second).
+
 ## Run it locally
 
 It is plain static files. Serve the folder with any web server, for example `python3 -m http.server`, and open the page. Opening `index.html` from disk does not work.
 
 ## Origin
 
-Glasswater was built on [Spawn](https://www.spawn.co/@lanmower/glasswater). This is a port to static pages: the game code is in `game/`, and `runtime/` replaces the parts of Spawn's engine that the game used. It is single player.
+Glasswater was built on [Spawn](https://www.spawn.co/@lanmower/glasswater). This is a port to static pages: the game code is in `game/`, and `runtime/` replaces the parts of Spawn's engine that the game used. The port itself is single player; `?room=` adds multiplayer.

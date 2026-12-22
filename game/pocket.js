@@ -4,7 +4,6 @@ fn phoneRangeGW(a:vec2f)->vec2f{
  return a*.0625+max(a-256.,vec2f(0.))*.1875+max(a-320.,vec2f(0.))*.75+max(a-352.,vec2f(0.))*1.5;
 }
 fn phoneBakeGW(p:Pixel)->vec4f{
- if controls[10].z<.5{return vec4f(0.);}
  let xy=vec2f(p.px.xy)-416.;let v=sign(xy)*phoneRangeGW(abs(xy));
  let world=gridB()+v;
  let delta=world-eyeB().xz;
@@ -22,18 +21,18 @@ fn phoneLevelGW(v:vec2f)->f32{
  return textureSampleLevel(phoneTopGW,linearSampler,(416.5+sign(v)*h)/833.,0.).x;
 }
 fn pocketRayGW(p:Pixel)->vec4f{
- let e=eyeB();let r=viewRay(p.uv);let under=coastView[1355210u].w<0.;let s=select(1.,-1.,under);
+ let e=eyeB();let r=viewRay(p.uv);let under=coastView[1205434u].w<0.;let s=select(1.,-1.,under);
  let origin=e.xz-gridB();let plant=textureSampleLevel(groveView,nearestSampler,p.uv,0.).w;
  let limit=select(210.,plant+.01,plant>.01&&plant<160.);
  var lo=0.;var hi=0.;var d=.035;var aboveGap=0.;var belowGap=0.;
  let stepsGW=select(156,112,tierGW()>1u);let farStepGW=select(.004,.006,tierGW()>1u);
  for(var n=0;n<stepsGW;n++){
- let y=alongGW(e,r,d).y;
- if d>limit||(!under&&r.y>0.&&y>9.){break;}
+ let at=alongGW(e,r,d);let y=at.y;
+ if d>limit||(!under&&r.y>0.&&y>skyClearGW(at)){break;}
  let gap=s*(y-phoneLevelGW(origin+d*r.xz));
  if gap<0.{hi=d;belowGap=gap;}else{lo=d;aboveGap=gap;}
  if hi>0.{if hi-lo<.001{break;}let frac=clamp(aboveGap/max(.000001,aboveGap-belowGap),.18,.82);d=mix(lo,hi,frac);}else{
- d+=clamp(.58*gap,.034+farStepGW*d,.24+.035*d);}
+ d+=clamp(.58*gap,.034+farStepGW*d*(1.+.0007*f32(n*n)),.24+.035*d);}
  }
  return vec4f(select(-1.,hi,hi>0.),f32(under),0.,0.);}
 fn pocketFlameGW(p:Pixel)->vec4f{
@@ -51,8 +50,8 @@ fn softPocketGW(p:Pixel)->vec4f{
  let tree=textureSampleLevel(groveView,nearestSampler,p.uv,0.);
  if tree.w>.01&&tree.w<min(179.,select(d,160.,d<0.)){return vec4f(plantAirGW(tree.rgb,r,tree.w)*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
 
- var sky=vec3f(0.);if d<=0.||d>30.{sky=skyB(r);}var rgb=sky;
- if d<=0.&&coastView[1355210u].w>=0.{return vec4f(sky*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
+ var sky=vec3f(0.);if d<=0.{sky=openViewGW(eyeB(),r);}var rgb=sky;
+ if d<=0.&&coastView[1205434u].w>=0.{return vec4f(sky*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
  if d>0.{
  let q=alongGW(eyeB(),r,d);let u=q.xz;let b=terrainB(u);let g=.04+.002*d;
  var norm=vec3f(0.);
@@ -62,7 +61,7 @@ fn softPocketGW(p:Pixel)->vec4f{
  let wave=smoothstep(.002,.09,b.y);var rip=vec3f(0.);if wave>0.&&distance(u,controls[2].xy)<15.9{rip=lensB(u,wave);}
  let normal=normalize(vec3f(norm.x,2.*g,norm.z)+wave*g*vec3f(rip.x,0.,rip.y));
  let wet=max(b.z,wave);let light=.51+.76*max(0.,dot(normal,normalize(vec3f(.27,.46,-.93))));
- let sand=softShadeGW(q)*gritB(u,d)*light*mix(vec3f(1.),vec3f(.63,.58,.54),wet);
+ let sand=groundGW(softShadeGW(q)*gritB(u,d)*light*mix(vec3f(1.),vec3f(.63,.58,.54),wet),q,normal,d,controls[1].x);
  let ray=reflect(r,normal);let fres=.045+.8*pow(1.-saturate(dot(-r,normal)),4.);
  let deep=mix(sand,vec3f(.014,.23,.246)*light,1.-exp(-max(0.,b.y)*vec3f(4.,1.6,1.2)));
  rgb=deep;if wet>0.{rgb=mix(deep,skyB(ray),fres*wet)+wet*vec3f(1.,.74,.39)*pow(saturate(dot(ray,sun)),380.);}
@@ -71,7 +70,7 @@ fn softPocketGW(p:Pixel)->vec4f{
  for(var i=0;i<film.countGW;i++){let loc=u-film.slots[i].xy;lace+=film.slots[i].z*finePoreGW(vec3f(loc,q.y)*62.,angle);}
  if !(abs(lace)<20.){lace=0.;}let mask=smoothstep(.12,.34,gas.y*2.4+lace*.45)*smoothstep(0.,.014,gas.y);
  rgb=mix(rgb,vec3f(.94,.925,.89)*light*(.86+.22*lace),.88*mask);}}
- rgb=airGW(rgb,r,d);rgb=mix(rgb,sky,smoothstep(30.,170.,d));}
- if coastView[1355210u].w<0.{rgb=mix(vec3f(.005,.15,.18),rgb,exp(-max(0.,select(d,20.,d<0.))*.81));}
+ rgb=airGW(rgb,r,d);if d>31.{rgb=farBlendGW(rgb,eyeB(),r,d);}}
+ if coastView[1205434u].w<0.{rgb=mix(vec3f(.005,.15,.18),rgb,exp(-max(0.,select(d,20.,d<0.))*.81));}
  if !all(rgb>=vec3f(0.))||!all(rgb<vec3f(100.)){rgb=mix(vec3f(.025,.19,.21),skyB(r),.36);}
  return vec4f(rgb*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}`

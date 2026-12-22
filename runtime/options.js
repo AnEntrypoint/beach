@@ -18,6 +18,8 @@ export function readOptions(search) {
     windowed: query.get('grid') === 'small',
     props: query.get('props') === '1',
     woodcraft: query.get('woodcraft') === '1',
-    looks: [query.get('sky') === 'planet' && 'sky', query.get('curve') === '1' && 'curve'].filter(Boolean),
+    room: bench ? '' : (query.get('room') ?? '').trim().slice(0, 40),
+    relay: query.get('relay') ?? '',
+    looks: [query.get('sky') === 'planet' && 'sky', query.get('curve') === '1' && 'curve', !bench && (query.get('room') ?? '').trim() && 'room'].filter(Boolean),
   };
 }

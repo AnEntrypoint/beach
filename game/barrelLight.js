@@ -6,7 +6,7 @@ fn tubeLightGW(base:vec3f,hit:vec3f,ray:vec3f,norm:vec3f,px:f32,shade:f32)->vec3
  let mu=saturate(dot(-ray,facing));
  let first=.043+min(.024,px);
  var exitDepth=2.6;var previous=0.;var inside=0.;
- for(var k=0;k<10;k++){
+ for(var k=0;k<10+opaqueZeroGW();k++){
   let f=f32(k);let d=first+.061*f+.016*f*f;
   let test=hit+beam*d;
   let gap=waterGapB(test);if gap< -.32{break;}
@@ -29,7 +29,7 @@ fn foldShadowGW(pos:vec3f)->vec2f{
  let local=pos.xz-gridB();
  if abs(local.x)>15.7||local.y< -12.9||local.y>6.4||pos.y>3.8{return vec2f(0.);}
  var veil=0.;var sky=0.;
- for(var k=0;k<6;k++){
+ for(var k=0;k<6+opaqueZeroGW();k++){
   let d=.17+.47*f32(k);let at=pos+vec3f(.187,.23,-.982)*d;
   let occupied=jetColumnGW(at).x;if occupied<.001{continue;}
   let shadow=smoothstep(-.16,.08,-waterGapB(at));

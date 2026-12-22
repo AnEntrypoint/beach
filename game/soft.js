@@ -107,7 +107,7 @@ fn softRackGW(p:vec3f,r:f32)->vec3f{
  q=softPushSegGW(q,softPostFootGW(0u),softRailEndGW(0u),.032+r);
  return softPushSegGW(q,softPostFootGW(1u),softRailEndGW(1u),.032+r);}
 fn softPlayerGW(p:vec3f,r:f32)->vec3f{
- let eye=coastView[1355210u].xyz;if p.y>eye.y{return p;}
+ let eye=coastView[1205434u].xyz;if p.y>eye.y{return p;}
  let d=p.xz-controls[2].xy;let l=length(d);let reach=.24+r;
  if l<reach&&l>.0001{return vec3f(p.x+d.x/l*(reach-l),p.y,p.z+d.y/l*(reach-l));}return p;}
 fn softBoxPushGW(p:vec3f,r:f32)->vec3f{
@@ -465,7 +465,7 @@ fn softWakeGW(i:u32){
   let j=softJellyHomeGW();
   softGW[4]=vec4f(j-vec3f(.3),0.);softGW[5]=vec4f(j+vec3f(.3),1.);softGW[6]=vec4f(j,0.);softGW[7]=vec4f(0.,.2,0.,.9798);
   softGW[16]=vec4f(-1.);softGW[18]=vec4f(-1.);softGW[20]=vec4f(-1.);}
- let eye=coastView[1355210u].xyz;
+ let eye=coastView[1205434u].xyz;
  let buttons=u32(handLiveGW[10].y);
  let press=(buttons&1u)!=0u||controls[0].z!=0.;
  let edge=press&&softGW[1].x==0.&&!fresh;
@@ -667,7 +667,7 @@ fn softCapableGW()->bool{return false;}
 fn softShadeGW(q:vec3f)->vec3f{return vec3f(1.);}
 
 fn softProjectGW(lo:vec3f,hi:vec3f)->vec4u{
- let eye=coastView[1355210u].xyz;let axes=controls[9];let res=camera.resolution;
+ let eye=coastView[1205434u].xyz;let axes=controls[9];let res=camera.resolution;
  var low=vec2f(1e6);var high=vec2f(-1e6);var front=0u;
  for(var k=0u;k<8u;k++){
   let v=vec3f(select(lo.x,hi.x,(k&1u)!=0u),select(lo.y,hi.y,(k&2u)!=0u),select(lo.z,hi.z,k>3u))-eye;
@@ -700,7 +700,7 @@ fn softPrepareGW(i:u32){
  for(var k=0u;k<2u;k++){softLayerGW[8u+k]=bitcast<vec4u>(vec4f(softGW[8u+3u*k].xyz,softNutR));}
  if softGW[23].x>0.{softLayerGW[10]=vec4u(0u);}
  var stamp=bitcast<u32>(controls[0].w)^(u32(camera.resolution.x)<<16u)^u32(camera.resolution.y);
- let view=array<vec4f,4>(coastView[1355210u],controls[9],vec4f(softGW[8].xyz,softGW[10].w),vec4f(softGW[11].xyz,softGW[13].w));
+ let view=array<vec4f,4>(coastView[1205434u],controls[9],vec4f(softGW[8].xyz,softGW[10].w),vec4f(softGW[11].xyz,softGW[13].w));
  for(var k=0u;k<16u;k++){stamp=(stamp^bitcast<u32>(view[k/4u][k%4u]))*16777619u;}
  for(var k=0u;k<4u;k++){let r=softLayerGW[k];stamp=(stamp^(r.x+(r.y<<11u)+(r.z<<22u)+r.w*977u))*16777619u;}
  let moving=softGW[23].x+softGW[23].y+softGW[23].z+softGW[9].w+softGW[12].w>0.;
@@ -785,7 +785,7 @@ fn softShadeHitGW(o:vec3f,d:vec3f,hit:softHit)->array<vec3f,2>{
  var b=0u;for(var k=1u;k<4u;k++){if i>=bases[k]{b=k;}}
  let rect=softLayerGW[b];let k=i-bases[b];
  let px=rect.xy+vec2u(k%rect.z,k/rect.z);
- let o=coastView[1355210u].xyz;
+ let o=coastView[1205434u].xyz;
  var best=softHit(60.,vec3f(0.),vec2f(0.),0u,0.);var ray=vec3f(0.);var cover=0.;
  for(var s=0u;s<select(2u,1u,tierGW()>1u);s++){
   if s==1u&&cover>0.&&abs(dot(best.n,ray))>.4&&!(best.kind==1u&&(abs(best.uv.x)>.72||abs(best.uv.y)>.43))&&best.kind!=2u{cover=1.;break;}
@@ -835,7 +835,7 @@ fn softOverGW(base:vec4f,px:vec2u,uv:vec2f,scene:f32)->vec4f{
  if count==0u{return base;}
  let plant=textureSampleLevel(groveView,nearestSampler,uv,0.).w;
  let foliage=select(1e5,plant,plant>.01&&plant<179.);
- let eye=coastView[1355210u].xyz;let r=viewRay(uv);
+ let eye=coastView[1205434u].xyz;let r=viewRay(uv);
  let vignette=1.-.24*dot(uv-.5,uv-.5);
  var out_=base.rgb;
  for(var k=0u;k<count;k++){

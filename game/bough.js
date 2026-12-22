@@ -21,9 +21,9 @@ const rayGW=on=>`fn groveRay${on?'F':''}(e:vec3f,r:vec3f,isLight:bool,tile:u32,s
  var origin=vec3f(0.);var size=1.;var turn=vec4f(0.);var rangeB=vec4f(0.);
  var o=vec3f(0.);var d=vec3f(0.);var inv=vec3f(0.);
 
-${on?` var flagsGW=0u;var partGW=0u;var winPartGW=0u;var capGW=false;var capSideGW=0.;
- var cutA=vec4f(0.);var cutB=vec4f(0.);var cutC=vec4f(0.);var cutD=vec4f(0.);
- fellHitGW=vec4f(0.);fellGlowGW=0.;
+${on?` var flagsGW=0u;var partGW=0u;var winPartGW=0u;var capGW=false;var recGW=0u;var partsGW=0u;
+ var baseO=vec3f(0.);var baseD=vec3f(0.);var pieceGW=0u;
+ fellHitGW=vec4f(0.);fellGlowGW=0.;fellCapOnGW=0u;
 `:``} var finishedGW=false;
  let tierNow=tierGW();var lodGW=0.;
  if tierNow>0u{lodGW=select(select(1.25,3.,tierNow==2u)*1.04/controls[1].w,select(1.,2.,tierNow==2u)*.078,isLight);}
@@ -32,13 +32,11 @@ ${on?` var flagsGW=0u;var partGW=0u;var winPartGW=0u;var capGW=false;var capSide
  if groupLeafGW==43u&&stepLeaf>=48{break;}
  if count==0u&&i>=last&&deferredGW!=0u{i=deferredGW;last=splitGW;deferredGW=0u;}
  if count==0u&&i>=last{
-${on?` if partGW==1u{
-  partGW=2u;let pivot=fellPivotGW(cutA,cutB,cutC);let spin=vec2f(cos(cutA.w),sin(cutA.w));
-  o=pivot+fellBackGW(o+fellShiftGW(cutB,cutC)-pivot,cutB.xy,spin);d=fellBackGW(d,cutB.xy,spin);
+${on?` if flagsGW!=0u&&partGW+1u<partsGW{
+  partGW+=1u;pieceGW=recGW+24u+9u*partGW;o=fellToGW(pieceGW,baseO);d=fellSwingGW(pieceGW,baseD);
   inv=1./select(vec3f(.000001),d,abs(d)>vec3f(.000001));
   i=u32(rangeB.x);last=u32(rangeB.y);forksGW=select(2u,0u,isLight);
-  let face=fellFaceGW(o,d,size,hit.t,1.,cutA,cutB,cutC);
-  if face.y<5.{hit.t=face.x;winnerGW=j;winPartGW=2u;capGW=true;capSideGW=face.y;if isLight{hit.typeId=j;return hit;}}
+  if !isLight{let t=fellCapGW(recGW,pieceGW,o*size*1000.,d,hit.t);if t<hit.t{hit.t=t;winnerGW=j;winPartGW=partGW;capGW=true;}}
  }else{
 `:``} while bits==0u&&orderLeft>0u{
   let lane=orderCode&7u;orderCode>>=3u;orderLeft-=1u;
@@ -66,10 +64,9 @@ ${on?` if partGW==1u{
  inv=1./select(vec3f(.000001),d,abs(d)>vec3f(.000001));
  i=u32(rangeB.x);last=u32(rangeB.y);forksGW=select(2u,0u,isLight);
 ${on?` partGW=0u;flagsGW=fellAtGW(j-1u,anchor.xz);
- if flagsGW!=0u{let at_=4u*j-3u;cutA=fellGW[at_];cutB=fellGW[at_+1u];cutC=fellGW[at_+2u];cutD=fellGW[at_+3u];
-  if (flagsGW&2u)!=0u{
-   partGW=1u;let face=fellFaceGW(o,d,size,hit.t,-1.,cutA,cutB,cutC);
-   if face.y<5.{hit.t=face.x;winnerGW=j;winPartGW=1u;capGW=true;capSideGW=face.y;if isLight{hit.typeId=j;return hit;}}}}
+ if flagsGW!=0u{recGW=fellRecGW(j-1u);partsGW=u32(fellGW[recGW].y);pieceGW=recGW+24u;baseO=o;baseD=d;
+  o=fellToGW(pieceGW,baseO);d=fellSwingGW(pieceGW,baseD);inv=1./select(vec3f(.000001),d,abs(d)>vec3f(.000001));
+  if !isLight{let t=fellCapGW(recGW,pieceGW,o*size*1000.,d,hit.t);if t<hit.t{hit.t=t;winnerGW=j;winPartGW=0u;capGW=true;}}}
  }}
 `:` }
 `} if count==0u{
@@ -77,7 +74,7 @@ ${on?` partGW=0u;flagsGW=fellAtGW(j-1u,anchor.xz);
  let a=(low.xyz-o)*inv;let b=(high.xyz-o)*inv;
  let nearB=min(a,b);let farB=max(a,b);
  if max(max(nearB.x,nearB.y),max(nearB.z,.025/size))>min(min(farB.x,farB.y),min(farB.z,hit.t/size)){i=u32(low.w);continue;}
- if lodGW>0.${on?`&&flagsGW==0u`:``}{
+ if lodGW>0.${on?`&&(flagsGW&18u)==0u`:``}{
   let diag=high.xyz-low.xyz;let middle=(low.xyz+high.xyz)*.5;let along=dot(middle-o,d)/dot(d,d);
   if length(diag)*select(1.,size,isLight)<lodGW*select(along,1.,isLight){
    let aside=o+d*along-middle;let at=along*size;
@@ -123,10 +120,9 @@ ${on?` partGW=0u;flagsGW=fellAtGW(j-1u,anchor.xz);
  let q=cross(diff,da.xyz);let g=dot(d,q)*invDet;if g<0.||f+g>1.{continue;}
  let at=dot(db.xyz,q)*size*invDet;if at<.026||at>=hit.t{continue;}
 ${on?` if flagsGW!=0u{
-  let ly=o.y+d.y*at/size;
-  if (partGW==1u&&ly>=cutA.z)||(partGW==2u&&ly<cutA.z){continue;}
-  if partGW!=0u&&((430u>>u32(da.w))&1u)==0u&&fellWoodGW(o+d*(at/size),cutA,cutB,cutC){continue;}
-  if cutD.x>0.&&((430u>>u32(da.w))&1u)!=0u&&fellHashGW(vec3f(f32(base&4095u),f32(j),3.))<smoothstep(.12,.72,cutD.x){continue;}}
+  let lp=(o+d*(at/size))*size*1000.;let leafGW=((430u>>u32(da.w))&1u)!=0u;
+  if (flagsGW&18u)!=0u&&!fellKeepGW(recGW,pieceGW,lp,leafGW){continue;}
+  if leafGW&&(flagsGW&32u)!=0u{let burn=fellBurnGW(recGW,lp).x;if burn>.05&&fellHashGW(vec3f(f32(base&4095u),f32(j),3.))<smoothstep(.1,.75,burn){continue;}}}
 `:``} if isLight{hit.t=at;hit.typeId=j;return hit;}
 ${on?` winPartGW=partGW;capGW=false;
 `:``} hit.t=at;selectedGW=base;weightsGW=vec3f(1.-g-f,f,g);winnerGW=j;orientationGW=sign(det);
@@ -135,27 +131,21 @@ ${on?` winPartGW=partGW;capGW=false;
 ${on?` let state_=fellAtGW(winnerGW-1u,rootStock[3u*winnerGW-3u].xz);
  var tree_=vec3f(0.);
  if state_!=0u{
-  let at_=4u*winnerGW-3u;cutA=fellGW[at_];cutB=fellGW[at_+1u];cutC=fellGW[at_+2u];cutD=fellGW[at_+3u];
+  recGW=fellRecGW(winnerGW-1u);pieceGW=recGW+24u+9u*winPartGW;
   let anchor=rootStock[3u*winnerGW-3u];let spun=rootStock[3u*winnerGW-2u];
   let start=turnLeaf(e-anchor.xyz,spun)/anchor.w;let way=turnLeaf(r,spun);
-  tree_=start+way*(hit.t/anchor.w);
-  if winPartGW==2u{let pivot=fellPivotGW(cutA,cutB,cutC);tree_=pivot+fellBackGW(tree_+fellShiftGW(cutB,cutC)-pivot,cutB.xy,vec2f(cos(cutA.w),sin(cutA.w)));}
-  fellHitGW=vec4f(tree_*anchor.w,cutD.x);fellGlowGW=cutD.z;}
+  tree_=fellToGW(pieceGW,start+way*(hit.t/anchor.w));
+  let burnGW=fellBurnGW(recGW,tree_*anchor.w*1000.);
+  fellHitGW=vec4f(tree_*anchor.w,burnGW.x);fellGlowGW=burnGW.y;}
  if capGW{
   if isLight{return hit;}
-  let spun=rootStock[3u*winnerGW-2u];
-  var face=vec3f(0.,select(-1.,1.,winPartGW==1u),0.);
-  if capSideGW!=0.{face=normalize(vec3f(-cutB.x/1.25,-capSideGW,-cutB.y/1.25));}
-  if winPartGW==2u{face=fellForthGW(face,cutB.xy,vec2f(cos(cutA.w),sin(cutA.w)));}
+  let spun=rootStock[3u*winnerGW-2u];let anchor=rootStock[3u*winnerGW-3u];
+  let pmm=tree_*anchor.w*1000.;let inner=fellNormalGW(recGW,pieceGW,pmm);
+  let face=fellOutGW(pieceGW,inner);
   let world=vec2f(spun.x*face.x-spun.y*face.z,spun.y*face.x+spun.x*face.z);
   hit.normal=normalize(vec3f(world.x,face.y-dot(world,spun.zw),world.y));
-  let rel=(tree_.xz-cutC.xy)/cutC.z;let ring=fellNoiseGW(vec3f(rel*3.,f32(winnerGW)));
-  let band=.5+.5*sin(length(rel)*31.+ring*4.);
-  let split=smoothstep(.62,.85,fellNoiseGW(vec3f(rel*9.,3.)));
-  hit.rgb=mix(vec3f(.6,.4,.19),vec3f(.34,.19,.075),band*.75)*(1.-.35*split)*(1.-.55*smoothstep(.78,1.,length(rel)));
-  if capSideGW!=0.{let grain=tree_*rootStock[3u*winnerGW-3u].w;let fibre=fellNoiseGW(grain*vec3f(70.,7.,70.));let chip=fellNoiseGW(grain*vec3f(9.,34.,9.)+5.);
-   hit.rgb=mix(vec3f(.78,.43,.13),vec3f(.3,.13,.035),smoothstep(.35,.75,fibre))*(.7+.6*chip);hit.tone=1.25;}
-  hit.typeId=4u;if capSideGW==0.{hit.tone=1.;}hit.altitude=.6;return hit;}
+  fellCapOnGW=1u;fellCapPGW=pmm;fellCapNGW=inner;fellCapWGW=hit.normal;fellCapRecGW=recGW;fellCapPieceGW=pieceGW;
+  hit.rgb=vec3f(.5);hit.tone=1.;hit.typeId=4u;hit.altitude=.6;return hit;}
 `:``} let tri=plantFaceGW(selectedGW);let v=tri[0];let da=tri[1];let db=tri[2];let at=hit.t;let det=orientationGW;
  j=winnerGW;turn=rootStock[3u*j-2u];rangeB=rootStock[3u*j-1u];let selectedAnchor=rootStock[3u*j-3u];size=selectedAnchor.w;origin=e-selectedAnchor.xyz;
  let detailIndex=u32(v.w);let skin=plantSkinGW(detailIndex);let values=skin[0];let w=weightsGW;
@@ -169,7 +159,7 @@ ${on?` let state_=fellAtGW(winnerGW-1u,rootStock[3u*winnerGW-3u].xz);
  var face=cross(da.xyz,db.xyz)*sign(det);
  if kind==10u{let ns=skin[1].yzw;let soft=w.x*stoneNGW(ns.x)+w.y*stoneNGW(ns.y)+w.z*stoneNGW(ns.z);face=mix(normalize(face),soft*sign(det),.85);}
 
-${on?` if winPartGW==2u{face=fellForthGW(face,cutB.xy,vec2f(cos(cutA.w),sin(cutA.w)));}
+${on?` if state_!=0u{face=fellOutGW(pieceGW,face);}
  let world=vec2f(turn.x*face.x`:` let world=vec2f(turn.x*face.x`}-turn.y*face.z,turn.y*face.x+turn.x*face.z);
  hit.normal=normalize(vec3f(world.x,face.y-dot(world,turn.zw),world.y));
  hit.rgb=leaf.rgb;hit.typeId=kind;hit.tone=fract(da.w)*16.*(.82+.36*rangeB.z);${on?`hit.altitude=select((origin.y+at*r.y)/size,tree_.y,state_!=0u);`:`hit.altitude=(origin.y+at*r.y)/size;`}
@@ -186,7 +176,7 @@ const woodGW=on=>`fn ${on?'cacheFelledGW':'cacheWoodGW'}(i:u32){
  if (flags&3u)!=0u{let prev=pixel+vec2i(woodPoseGW[job].yz);
   overlap=all(prev>=vec2i(0))&&all(prev<vec2i(768,512));
   if overlap&&(flags&1u)!=0u{return;}}
- let idWood=woodSlotGW(pixel);let slot=1564900u+idWood/2u;let channel=2u*(idWood%2u);
+ let idWood=woodSlotGW(pixel);let slot=1352892u+idWood/2u;let channel=2u*(idWood%2u);
  if (flags&12u)==0u{coastView[slot][channel]=-132.;return;}
  let tile=u32(woodPoseGW[job].w);let uv=(vec2f(pixel)+.5)/vec2f(768.,512.);
  let plane=groveCenter()+(uv-.5)*vec2f(60.,48.);let light=normalize(treeLight);let e=vec3f(plane.x,0.,plane.y)+light*48.;
@@ -216,7 +206,8 @@ fn ${on?'shadeFelledGW':'shadeGroveGW'}(p:Pixel,tile:vec2u)->vec4f{
  if h.t>=179.{return vec4f(0.,0.,0.,180.);}
  let pos=e+ray*h.t;let nl=dot(h.normal,normalize(treeLight));
  let sky=.5+.5*h.normal.y;let shade=groveShade(pos);
- if h.typeId>=10u{
+${on?` if fellCapOnGW!=0u{let inner=fellShadeCapGW(fellCapRecGW,fellCapPieceGW,h.t,ray,shade,pos);return vec4f(mix(inner,vec3f(.34,.31,.37),1.-exp(-.006*h.t)),h.t);}
+`:``} if h.typeId>=10u{
  let stone=h.typeId==10u;
  let coord=select(pos.xy,pos.zy,abs(h.normal.x)>abs(h.normal.z));
  let uv=select(coord,pos.xz,abs(h.normal.y)>.68);
@@ -246,7 +237,7 @@ fn ${on?'shadeFelledGW':'shadeGroveGW'}(p:Pixel,tile:vec2u)->vec4f{
  let drift=vec3f(.46,.357,.26)*(.19+1.13*h.rgb.x+.22*grit.r+.32*rings);
  let rgb=drift*(.41+.59*h.tone);
  let lightB=vec3f(.3,.36,.5)*(.44+.8*sky)+vec3f(1.48,1.04,.62)*max(0.,nl)*(1.-shade*.86);
-${on?` let drifted=fellCharGW(rgb*lightB*(.26+.74*smoothstep(.0,.18,h.altitude)),lightB*.5,false)+rgb*fellLightGW(pos,h.normal);
+${on?` let drifted=fellCharGW(rgb*lightB*(.26+.74*smoothstep(.0,.18,h.altitude)),lightB*.5,false)+rgb*fellLightGW(pos,h.normal)*fellSootGW;
  return vec4f(mix(drifted,vec3f(.34,.31,.37),1.-exp(-.006*h.t)),h.t);}`:` return vec4f(mix(rgb*lightB*(.26+.74*smoothstep(.0,.18,h.altitude)),vec3f(.34,.31,.37),1.-exp(-.006*h.t)),h.t);}`}
  let wood=h.typeId==0u||h.typeId==6u||h.typeId==4u;
  let height=smoothstep(-.02,.6,h.altitude);
@@ -258,7 +249,7 @@ ${on?` let drifted=fellCharGW(rgb*lightB*(.26+.74*smoothstep(.0,.18,h.altitude))
  let albedo=mix(h.rgb,vec3f(dot(h.rgb,vec3f(.22,.66,.12))),.17);
  let color=(albedo*(light+ambient)*h.tone+vec3f(1.,.78,.53)*wax+vec3f(.006,.009,.015))*(.46+.54*height);
  let haze=1.-exp(-.006*max(0.,h.t-4.));
-${on?` let burnt=fellCharGW(color,light*.55+ambient*.5,!wood)+albedo*fellLightGW(pos,h.normal);
+${on?` let burnt=fellCharGW(color,light*.55+ambient*.5,!wood)+albedo*fellLightGW(pos,h.normal)*fellSootGW;
  return vec4f(mix(burnt,vec3f(.34,.31,.37),haze),h.t);}`:` return vec4f(mix(color,vec3f(.34,.31,.37),haze),h.t);}`}
 `
 export const shader=fellShader+`
@@ -412,7 +403,7 @@ fn windPoseGW(j:u32)->vec4f{let xz=groveSeed(j).xy;let seed=diceLL(xz+17.);let a
  if j>=134u{return vec4f(cos(angle),sin(angle),0.,0.);}
  let phase=windSecondsGW()*1.6-.35*xz.x-.2*xz.y;
  let bend=select(select(.028,.11,j>=46u&&j<94u),.005,j<12u);
- let calm=select(1.,0.,(fellAtGW(j,xz)&2u)!=0u&&fellGW[4u*j+1u].w>.05);
+ let calm=select(1.,0.,fellAtGW(j,xz)!=0u&&fellCalmGW(j));
  return vec4f(cos(angle),sin(angle),calm*bend*(.7*sin(phase)+.39*sin(phase*1.77+seed)),calm*bend*.48*cos(.76*phase));}
 fn tileRectGW(tile:u32)->vec4f{
  let dims=vec2f(controls[0].w,1.)*1.04;let halfTile=.5/vec2f(32.,24.);let extent=halfTile*dims+.0001;
@@ -525,7 +516,7 @@ fn shadowTestGW(tile:u32){
   if fellStampGW()>.5{for(var lane=0u;lane<8u;lane++){
    var bits=u32(select(a,b,lane>=4u)[lane%4u]);
    while bits!=0u{let j=lane*19u+firstTrailingBit(bits);bits&=bits-1u;
-    if j<146u&&(u32(fellGW[4u*j+4u].w)&4u)!=0u{reuse=false;staticValid=false;}}}}
+    if j<146u&&fellDirtyGW(j){reuse=false;staticValid=false;}}}}
  }
 
  let job=3u*(tile%32u+32u*(tile/96u))+(tile/32u)%3u;
@@ -533,7 +524,7 @@ fn shadowTestGW(tile:u32){
  if !(reuse&&inside){flags=16u|select(0u,1u,reuse)|select(0u,2u,staticValid)|select(0u,4u,rocks!=0u)|select(0u,8u,moving);}
  woodPoseGW[1829u+job]=vec4f(f32(flags),vec2f(shift),f32(tile));}
 ${woodGW(false)}${woodGW(true)}
-fn shadowTapGW(j:vec2i)->f32{let p=woodSlotGW(j);return coastView[1564900u+p/2u][2u*(p%2u)];}
+fn shadowTapGW(j:vec2i)->f32{let p=woodSlotGW(j);return coastView[1352892u+p/2u][2u*(p%2u)];}
 fn groveShade(pt:vec3f)->f32{
  let plane=pt.xz-pt.y*treeLight.xz/treeLight.y;
  let uv=(plane-groveCenter())/vec2f(60.,48.)+.5;

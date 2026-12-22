@@ -17,8 +17,6 @@ fn keptFlowGW(v:vec2f)->vec2f{return v;}
 var<storage,read_write> optics:array<array<f32,3>>;
 fn opGetGW(i:u32)->vec4f{let a=optics[i];return vec4f(a[0],a[1],abs(a[2]),select(0.,1.,a[2]>0.));}
 fn opPutGW(i:u32,v:vec4f){optics[i]=array<f32,3>(v.x,v.y,select(-v.z,v.z,v.w>.5));}
-fn ixR(j:vec2i)->u32{let c=vec2u(clamp(j,vec2i(0),vec2i(767)));return c.x+c.y*768u;}
-
 fn rippleBatchGW(i:u32){if i<147456u{if tierGW()!=1u||!restTickGW(){rippleInputsGW(i);}}else{columnSumGW(i-147456u);}}
 fn rippleInputsGW(i:u32){let cell=shore[i];let h=cell.y;
  if h<.002{alignedfizz[294912u+i]=vec4f(0.);return;}
@@ -149,10 +147,10 @@ fn focusB(old:vec4f,i:u32,dt:f32,j:vec2i,k:i32,slope:vec2f)->vec4f{
  if infoGW.w<16.{return vec4f(slope,currentLight,1.);}
  let speedLens=(controls[7].w%1000.)*.01;
  let retention=exp(-min(.08,dt)*5.2*pace*speedLens/max(.001,1.-speedLens));
- let lastLens=coastView[765354u+i];
+ let lastLens=coastView[615594u+i];
  let validLens=past.w>0. && abs(lastLens.w-controls[1].x)<.06*pace&&lastLens.w>0.;
  let instantLens=vec3f(slope,currentLight);
- coastView[765354u+i]=vec4f(mix(instantLens,select(instantLens,lastLens.xyz,validLens),retention),controls[1].x);
+ coastView[615594u+i]=vec4f(mix(instantLens,select(instantLens,lastLens.xyz,validLens),retention),controls[1].x);
  return vec4f(slope,currentLight,1.);}
 
 `

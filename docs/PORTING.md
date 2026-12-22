@@ -29,7 +29,7 @@ The target network is measured in [NETWORK.md](NETWORK.md) (`tools/net_bench.sh`
 | Physics | Avian, 60 Hz, gated | integer 16.16 sim, 16 Hz, no Avian authority |
 
 **The beach cannot run in the networked game as it is: WebGL2 has no compute shaders or storage buffers.**
-Either the game moves to WebGPU or the multiplayer layer is added to the planet viewer. Decide this first.
+Decided: the game moves to WebGPU, with the WebGL2 path kept as the fallback (section 9.1).
 
 ### 1.2 Transport, topology, authority
 - WebRTC data channels, signalled through a Nostr relay (`web/shell/net.mjs`, `web/vendor/wireweave/src/data.js`).
@@ -127,6 +127,8 @@ Consequences:
 ## 3. Network design that fits the requirement
 
 Proposal. None of it exists yet unless section 1 says so.
+
+**Owner decision, 2026-12-22: the network stack stays as wireweave already works.** Section 3.1's star through a host, host election and any transport change below wireweave are not to be done. What remains usable is game-layer only: packet budgets, redundancy of events, shared time, prediction, join and interest handling.
 
 ### 3.1 Topology and authority
 - **Star for data, mesh for survival.** Game traffic goes only to and from the host (`send_to`); other
@@ -325,3 +327,42 @@ Pass criteria, targets [E] to be replaced by measurements:
   rows 2-4 and every beach rendering cost must be re-read afterwards.
 - All of 1.3 comes from reading; reproduce each with the harness before fixing.
 - No beach GPU timing per pass, no cross-platform determinism run for planet code, no bad-network run.
+
+## 9. Decisions and the beach multiplayer prototype (2026-12-22)
+
+### 9.1 Renderer
+- Owner decision: the game moves to WebGPU. The beach gets no WebGL fallback.
+- bevy keeps its existing WebGL2 game path (`wasm-game`, plain environment) as the fallback, playing the same
+  matches. This is realistic for the game as read: `crates/engine` is a CPU integer sim with no `wgpu`, compute or
+  readback code, and `wasm-game` already builds `webgl2` only. A WebGPU build of that game does not exist yet.
+- It stays realistic only while all authoritative state is CPU-side and no gameplay depends on a WebGPU-only
+  result. The beach itself does not meet this and must not be ported as written: tree poses used for collision
+  and aiming are read back from a compute pass (`treeBoxGW`), eye height comes from the GPU bed, and the dig
+  cursor is picked on the GPU before it is sent. In bevy the first two need CPU forms; the third needs a CPU
+  pick on the fallback client (it is player input, so peers only ever receive coordinates).
+
+### 9.2 Physics: avian or a mimic
+- The prototype mimics. Nothing in the beach needs shared contact solving yet: players collide only with static
+  plant triangles (`walk.js`), and felled or broken pieces follow their own scripted motion (`fell.js`).
+- A small wasm crate with `avian3d` is worth it once pieces must rest on each other, pile up or be pushed by
+  several players. Its size is not measured; [E] 0.5 to 1.2 MB gzipped, 4 to 10 s at the target bandwidth. The
+  only measured artifact, bevy's `web/wasm-avian` demo, is 33 MB uncompressed because it carries a whole bevy app.
+- Either way bodies stay host owned and replicated by state (section 3.1), so the swap does not change events.
+
+### 9.3 What the prototype does (`?room=name`)
+- Transport: wireweave `DataSession.sendUnreliable` (`ordered:false, maxRetransmits:0`). No wireweave change is
+  needed. Signalling is sealed with its `sessionSeal`, and the room name is hashed before it reaches a relay.
+- Topology: full mesh with no host, unlike section 3.1. The world layer is a grow-only set of 21 B events
+  (dig, reset, damage, ignite) keyed by (author, seq) and ordered by (room time, author, seq), so peers
+  converge whatever the arrival order and any peer can relay or late-join any other. A reset hides older digs.
+- Reliability: each packet (at most 1100 B) carries the sender's holdings and a 256-event window of selective
+  acks. New events go in sends 0, 1 and 3, then after a round-trip timeout. Catch-up slows when delay rises.
+- Clock: the oldest clock in the room wins (step forward), then 5% slew toward the lowest id. Sea time is that
+  clock, wrapped every 4 hours.
+- Players: own movement is local and never corrected. Others are played back behind the room clock by their
+  measured transit and jitter, extrapolated at most 300 ms, and faded after 8 s of silence.
+- Divergence: an order-free hash of the event set. Peers holding the same ids with different hashes rebuild.
+  The hash does not cover GPU sand or water, which are cosmetic and differ between devices.
+- Limits: at most 12 peers and 12000 events. Sand edits outside the 32 m simulation window are forgotten, as in
+  single player. A late joiner's fires start when it receives them, not at their real age. Two players'
+  near-simultaneous strikes on one tree apply in arrival order, so `fell.js` state can differ between them.

@@ -1,7 +1,7 @@
 const FLOOR = 0.6, STEP = 0.1, LATE = 18.5, STEADY = 17.2;
 
-export function createScale(ceiling) {
-  let scale = ceiling, pace = 16.7, held = 0, patience = 300, probing = false;
+export function createScale(ceiling, start = ceiling) {
+  let scale = start, pace = 16.7, held = 0, patience = 300, probing = false;
   return elapsed => {
     pace += (Math.min(elapsed, 100) - pace) * 0.05;
     held++;

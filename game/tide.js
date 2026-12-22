@@ -115,7 +115,7 @@ fn bed(p:vec2f)->f32{
  let sand=.8+.031*clamp(p.y-8.,0.,23.)+basin+.085*cos(1.33*p.y+.97*sin(.54*p.x));
  let bank=ridge*(.92+.48*sin(.31*p.x+.4)+.21*cos(.79*p.x+.55*p.y));
  let jungle=smoothstep(1.,16.,z)*(1.7+.41*sin(.27*p.x+.23*p.y)+.33*cos(.53*p.y));
- return mix(beach,sand+bank+jungle,smoothstep(6.5,11.8,p.y));}
+ return mix(beach,sand+bank+jungle,smoothstep(6.5,11.8,p.y))+reliefGW(p);}
 
 fn spectrumB(p:vec2f,t:f32)->vec3f{
 
@@ -162,11 +162,13 @@ fn initialSeaGW(p:vec2f,t:f32)->vec3f{
  return mix(vec3f(tide-.398*clamp(controls[6].w,1.,2.2),0.,0.),src,smoothstep(6.,16.,-p.y));}
 fn viewRay(u:vec2f)->vec3f{let m=controls[0];let axes=controls[9];let xy=(u-.5)*vec2f(m.w,-1.)*1.04;let f=vec3f(axes.x,0.,-axes.y);let r=vec3f(axes.y,0.,axes.x);return normalize(r*xy.x+f*(axes.w+xy.y*axes.z)+vec3f(0,xy.y*axes.w-axes.z,0));}
 
-fn eyeB()->vec3f{return coastView[1355210u].xyz;}
-fn prepareViewGW(i:u32){if i==0u{var eye=computeEyeGW();if controls[10].x==5.{eye.y=-1.8;}coastView[1355210u]=vec4f(eye,waterGapB(eye));}}
+fn eyeB()->vec3f{return coastView[1205434u].xyz;}
+fn prepareViewGW(i:u32){if i==0u{var eye=computeEyeGW();if controls[10].x==5.{eye.y=-1.8;}coastView[1205434u]=vec4f(eye,waterGapB(eye));}}
 fn computeEyeGW()->vec3f{let a=controls[2];let uv=(a.xy-gridB()+16.)*12.-.5;let j=vec2i(floor(uv));let f=fract(uv);let x=vec2i(1,0);
  let ground=mix(mix(coastView[idx(j)].x,coastView[idx(j+x)].x,f.x),mix(coastView[idx(j+x.yx)].x,coastView[idx(j+1)].x,f.x),f.y);
  return vec3f(a.x,1.55+max(.55*smoothstep(4.,14.,-a.y),mix(bed(a.xy),ground,.9)),a.y);}
+fn netIdleGW()->bool{return true;}
+fn netSandGW(p:vec2f,sand:f32)->f32{return sand;}
 fn tideStep(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);if i==147458u{return alignedshore[147457u];}if i==147457u{return vec4f(gridB(),2.,0.);}let old=priorBedGW(min(i,147455u));
 let t=controls[1].x;let m=controls[0];let e=vec3f(controls[2].x,1.55+max(0.,priorBedGW(idx(vec2i((controls[2].xy-gridB()+16.)*12.))).x),controls[2].y);let ray=viewRay(m.xy);let tool=alignedshore[147456u];
 if i==147456u{var l=clamp(e.y/max(.06,-ray.y),0.,21.);for(var k=0;k<5;k++){let p=e.xz+ray.xz*l;let b=priorBedGW(idx(vec2i((p-gridB()+16.)*12.)));l=clamp((e.y-max(b.x,b.x+b.y))/max(.06,-ray.y),0.,21.);}return vec4f(e.xz+ray.xz*l,select(m.z,0.,softHeldGW()),t);}
@@ -177,7 +179,7 @@ let depthW=swell7[i].x;
 if !(abs(old.x)<32. && depthW>=0. && depthW<32. && abs(old.z)<=1.01){let b=bed(p);return vec4f(b,max(0.,initialSeaGW(p,t).x-b),1.-smoothstep(.22,.41,b),0.);}
 var slide=0.;
 
- if depthW==0.&&old.y==0.&&old.z==0.&&old.w==0.&&tool.z==0.&&controls[3].x==0.{
+ if depthW==0.&&old.y==0.&&old.z==0.&&old.w==0.&&tool.z==0.&&controls[3].x==0.&&netIdleGW(){
  let idOld=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));
  let fOldGW=readAirGW(i);if idOld<147456u&&sediment[sandSlotGW(i)].y==0.&&fOldGW.y+fOldGW.z==0.{
  let east=vec2i(1,0);let ids=vec4u(idx(j+east),idx(j-east),idx(j+east.yx),idx(j-east.yx));
@@ -187,11 +189,13 @@ var slide=0.;
 let waveA=smoothstep(.002,.046,depthW)*smoothstep(.09,.92,length(swell7[i].yz)/max(.006,depthW));
 for(var k=0;k<4;k++){
  let off=array<vec2i,4>(vec2i(1,0),vec2i(0,1),vec2i(-1,0),vec2i(0,-1))[k];
- let ni=idx(j+off);let a=priorBedGW(ni);let dh=a.x-old.x;if abs(dh)<=.016{continue;}
+ let ni=idx(j+off);let a=priorBedGW(ni);let dh=a.x-old.x;if abs(dh)<=.008{continue;}
+ let under=bed(p+vec2f(off)/12.);let cut=min(bed(p)-old.x,under-a.x);let odd=dh-(under-bed(p));let packed=.03*smoothstep(.3,.45,cut);
+ if min(depthW,swell7[ni].x)>.004{slide+=sign(odd)*max(0.,abs(odd)-.004-packed*.3)*.004;}
  let waveB=smoothstep(.002,.046,swell7[ni].x)*smoothstep(.09,.92,length(swell7[ni].yz)/max(.006,swell7[ni].x));
  let attack=max(waveA,waveB);let soaked=min(a.z,old.z);
  let repose=mix(.044,.025,soaked);
- let excess=max(0.,abs(dh)-mix(repose,.016,attack));
+ let excess=max(0.,abs(dh)-packed-mix(repose,.016,attack));
  slide+=sign(dh)*excess*(.125+.025*attack);}
 let bedKey=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));var changeBed=0.;if bedKey<147456u{changeBed=sediment[sandSlotGW(i)].y;}
 var sand=old.x+clamp(dt*38.,0.,1.)*slide+changeBed;let wet=max(old.z-dt*(.047+.19*smoothstep(.74,1.,old.z)),smoothstep(.0,.008,depthW));
@@ -201,7 +205,8 @@ let dir=vec2f(controls[9].x,-controls[9].y);let side=vec2f(-dir.y,dir.x);let v=p
 sand-=.034*(1.-smoothstep(.055,.19,dFoot))-.006*exp(-380.*(dFoot-.21)*(dFoot-.21));}
 
 if tool.z!=0.&&dot(p-tool.xy,p-tool.xy)<1.{let rad=length(p-tool.xy);let b=bed(p);let brush=1.-smoothstep(.08,.63,rad);sand=clamp(sand+tool.z*brush*dt*2.6,b-1.3,b+1.45);}
-let airIdGW=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));let air=select(vec4f(0.),readAirGW(i),airIdGW<147456u);let bubbles=air.y+air.z;return vec4f(sand,depthW,wet,bubbles);}
+sand=netSandGW(p,sand);
+let airIdGW=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));let air=select(vec4f(0.),readAirGW(i),airIdGW<147456u);let bubbles=air.y+air.z;var seen=depthW;if seen>0.{seen+=obstacleGW(p);}return vec4f(sand,seen,wet,bubbles);}
 
 fn foamNowGW(i:u32)->vec4f{return alignedfizz[u32(controls[10].w)+sandSlotGW(i)];}
 fn readAirGW(i:u32)->vec4f{return alignedfizz[147456u-u32(controls[10].w)+sandSlotGW(i)];}
@@ -285,12 +290,25 @@ fn coupleSkinGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,c
   sum+=w*q.xyz;count+=w;}
  return vec4f(mix(center.xyz,sum/max(1.,count),1.-exp(-min(dt,.0372)*22.*controls[6].y)),center.w);}
 
+fn spillGW(i:u32,tick:f32)->vec4f{
+ let j=jetBase(i);if min(min(j.x,383-j.x),min(j.y-36,251-j.y))<4||controls[3].w>0.{return vec4f(0.);}
+ let depth=min(min(shore[idx(j)].y,shore[idx(j+1)].y),min(shore[idx(j+vec2i(1,0))].y,shore[idx(j+vec2i(0,1))].y));
+ if depth<.02{return vec4f(0.);}
+ let v=curGW(idx(j)).xy;if dot(v,v)<.01{return vec4f(0.);}
+ let ahead=select(vec2i(0,i32(sign(v.y))),vec2i(i32(sign(v.x)),0),abs(v.x)>abs(v.y));
+ let far=j+3*ahead;let hereLift=obstacleGW((vec2f(j)+.5)/12.-16.+gridB());let farLift=obstacleGW((vec2f(far)+.5)/12.-16.+gridB());
+ let lip=shore[idx(j)].x+hereLift-shore[idx(far)].x-farLift;let drop=waterCell(j)+hereLift-waterCell(far)-farLift;
+ let edge=smoothstep(.1,.2,lip)*smoothstep(.08,.2,drop);if edge<=0.{return vec4f(0.);}
+ let speed=abs(dot(v,vec2f(ahead)));
+ let leap=v+vec2f(ahead)*max(0.,.7*sqrt(9.81*depth)-speed);
+ return edge*min(.25*depth,tick*6.*speed*depth)*vec4f(1.,leap,0.);}
 fn feedB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  if controls[3].w>0.{return vec4f(0.);}
  let j=jetBase(i);let h=jetTop(i);let p=headWet[i];
  let tick=min(.0372,dt);let margin=min(min(j.x,383-j.x),min(j.y-36,251-j.y));
  let wet=shore[idx(j)].y;
- if wet<.12||p.w<crestFloorGW()||margin<1{return vec4f(0.);}
+ let spill=spillGW(i,tick);
+ if wet<.12||p.w<crestFloorGW()||margin<1{return spill;}
  let dx=vec2i(4,0);let dz=dx.yx;
  let acrossL=curGW(idx(j-dx)).xy;let acrossR=curGW(idx(j+dx)).xy;
  let up=curGW(idx(j-dz)).xy;let down=curGW(idx(j+dz)).xy;
@@ -306,6 +324,7 @@ fn feedB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls
  let discharge=min(.074*wet,tick*source*area*compression*smoothstep(.01,.51,p.w));
 
  let surfaceFlow=skin.xy;
+ if spill.x>discharge{return spill;}
  return discharge*vec4f(1.,surfaceFlow,compression);}
 
 fn shareHeadB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
@@ -754,6 +773,7 @@ fn evolveSW(a:vec4f,net:vec4f,z:f32,p:vec2f,dt:f32,timeB:f32)->vec4f{
  return vec4f(q.x,momentum,q.w);}
 fn jettisonB(i:u32)->bool{return i/N>=36u&&i/N<252u;}
 fn initialSW(i:u32,dt:f32)->vec4f{let v=priorBedGW(i);let oldId=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));var a=vec4f(v.y,0.,0.,0.);if oldId<147456u{a=vec4f(v.y,(curGW(oldId).xy+bmGW(oldId).yz)*v.y,sediment[sandSlotGW(i)].x);}let p=(vec2f(f32(i%N),f32(i/N))+.5)/12.-16.+gridB();
+ if a.x>0.{let lift=obstacleGW(p);if lift>0.{let under=max(0.,a.x-lift);a=vec4f(under,a.yz*(under/a.x),a.w);}}
  if jettisonB(i){let col=jetColumn(vec2i(i32(i%N),i32(i/N)));let deltaCenterGW=priorJetGW(u32(col),jetShiftGW());var delta=deltaCenterGW;
 
  if delta.x>0.{for(var n=0;n<4;n++){
@@ -816,7 +836,7 @@ fn tileWaveGW(id:u32,stage:u32){let tile=id/128u;let thread=id%128u;let origin=v
  let y0=(f32(origin.y)+.5)/12.-16.+gridB().y;
  let idle=dryBlocksGW[6912u+tile*2u]==1u&&dryBlocksGW[6913u+tile*2u]==1u&&y0>=select(-10.75,12.,stage==7u);
  let parked=parkedGW(origin);
- if !idle&&!parked{for(var n=thread;n<180u;n+=128u){let i=idx(origin+vec2i(i32(n%18u),i32(n/18u))-1);if even{waveBlockGW[n]=swell7[i];}else if stage==1u{waveBlockGW[n]=drawnSeaGW[i];}else{waveBlockGW[n]=alignedfizz[294912u+i];}bedBlockGW[n]=priorBedGW(i).x;}}
+ if !idle&&!parked{for(var n=thread;n<180u;n+=128u){let cell=origin+vec2i(i32(n%18u),i32(n/18u))-1;let i=idx(cell);if even{waveBlockGW[n]=swell7[i];}else if stage==1u{waveBlockGW[n]=drawnSeaGW[i];}else{waveBlockGW[n]=alignedfizz[294912u+i];}bedBlockGW[n]=priorBedGW(i).x+obstacleGW((vec2f(cell)+.5)/12.-16.+gridB());}}
  workgroupBarrier();let local=vec2i(i32(thread%16u),i32(thread/16u));let j=origin+local;let i=idx(j);let p=(vec2f(j)+.5)/12.-16.+gridB();let ix=local.x+18*local.y+19;
  let dx=vec2i(1,0);let dz=vec2i(0,1);
  var speed=vec2f(0.);
@@ -828,17 +848,17 @@ fn tileWaveGW(id:u32,stage:u32){let tile=id/128u;let thread=id%128u;let origin=v
  if centre.x==0.&&other.x==0.{}else if min(centre.x,other.x)>abs(delta){edge=fluxWetGW(centre,other,centre.x-max(0.,delta),other.x-max(0.,-delta),vec2f(dir),speed);}
  else{edge=faceSW(centre,other,level,bedBlockGW[adjacent],vec2f(dir),speed);}
  if j.y!=0&&j[k]==383{edge=faceSW(centre,vec4f(centre.x,reflect(centre.yz,vec2f(dir)),centre.w),level,level,vec2f(dir),speed);}
- waveEdgeGW[thread*2u+k]=edge;}}
+ if j[k]==383{edge.w=0.;}waveEdgeGW[thread*2u+k]=edge;}}
  workgroupBarrier();
  if parked{parkWaveGW(i,p,stage);return;}
  if idle||((stage!=7u||p.y>=12.)&&safeDryGW(j,p)){if even{alignedfizz[294912u+i]=vec4f(0.);}else{swell7[i]=vec4f(0.);}return;}
  let a=waveBlockGW[ix];let z=bedBlockGW[ix];var balance=waveEdgeGW[thread*2u]+waveEdgeGW[thread*2u+1u];
  for(var k=0u;k<2u;k++){let dir=select(dx,dz,k==1u);let n=ix-dir.x-18*dir.y;let b=waveBlockGW[n];let w=bedBlockGW[n];
  if (local[k]&7)==0&&j[k]>0&&min(a.x,b.x)>abs(z-w){balance+=fluxWetGW(a,b,a.x-max(0.,w-z),b.x-max(0.,z-w),-vec2f(dir),speed);}
- else if (local[k]&7)==0||min(a.x,b.x)<=abs(z-w){var src=b;if j.y!=0&&j[k]==0{src=vec4f(b.x,reflect(b.yz,vec2f(dir)),b.w);}balance+=faceSW(a,src,z,w,-vec2f(dir),speed);}
+ else if (local[k]&7)==0||min(a.x,b.x)<=abs(z-w){var src=b;if j.y!=0&&j[k]==0{src=vec4f(b.x,reflect(b.yz,vec2f(dir)),b.w);}var face=faceSW(a,src,z,w,-vec2f(dir),speed);if j[k]==0{face.w=0.;}balance+=face;}
  else{let edge=waveEdgeGW[(thread-select(1u,16u,k==1u))*2u+k];let da=a.x-max(0.,w-z);let db=b.x-max(0.,z-w);
  balance+=-edge+vec4f(0.,vec2f(dir)*4.905*(da*da-db*db),0.);}}
- let low=tierGW()==2u;let dt=controls[7].z;let tick=select(min(.00465,dt/8.),min(.005,dt/6.),low);
+ let low=tierGW()==2u;let dt=controls[7].z;let tick=select(min(.00465,dt/8.),min(.00562,dt/6.),low);
  var behind=7u-stage;if low&&stage<4u{behind-=2u;}
  var next=evolveSW(a,balance,z,p,tick,controls[1].x-f32(behind)*tick);
  if stage==7u&&p.y<12.{let edge=abs(p-gridB());var rim=smoothstep(11.8,15.8,max(edge.x,edge.y));if windowedGW(){rim=smoothstep(7.6,10.6,max(edge.x,edge.y));}if rim>0.{let far=shelfB(p,z);let w=1.-exp(-min(dt,.0372)*rim*10.);next=vec4f(mix(next.xyz,far.xyz,w),next.w);}}
@@ -1008,9 +1028,18 @@ fn firstBoilB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  let extra=past.x*exp(-tick*(1.-support)*1.2)+tick*heat*max(0.,controls[6].x-1.)*1.8*controls[5].y;
  return vec4f(extra,heat,fatigue,past.w);}
 
+fn floodedGW(j:vec2i,p:vec2f,floorY:f32)->f32{
+ let lift=obstacleGW(p);if lift<=0.{return shore[idx(j)].y;}
+ var sum=0.;var count=0.;
+ for(var k=0;k<16;k++){
+  let ring=(2+4*(k/8));let dir=array<vec2i,8>(vec2i(1,0),vec2i(-1,0),vec2i(0,1),vec2i(0,-1),vec2i(1,1),vec2i(-1,1),vec2i(1,-1),vec2i(-1,-1))[k%8];
+  let v=shore[idx(j+dir*ring)];if v.y>.004{sum+=v.x+v.y;count+=1.;}}
+ if count==0.{return shore[idx(j)].y;}
+ return max(0.,min(sum/count,floorY+lift)-floorY);}
 fn columnSumGW(i:u32){
- let j=vec2i(i32(i%384u),i32(i/384u));let s=shore[i];coastView[i]=s;
+ let j=vec2i(i32(i%384u),i32(i/384u));var s=shore[i];
  let point=(vec2f(j)+.5)/12.-16.+gridB();
+ if s.y<.002{s.y=floodedGW(j,point,s.x);}coastView[i]=s;
  let thickness=joinedB(point);
  drawnSeaGW[i]=vec4f(s.x+s.y+thickness,curGW(i).y,s.y,0.);}
 fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
@@ -1027,10 +1056,10 @@ fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
     let index=headIdB(base+vec2i(x,z));let sample=shGetGW(index);
     plume=max(plume,sample.z);roof=max(roof,sample.y);}}}
 
- coastView[651370u+i]=vec4f(top+.003,low-.003,plume,roof);}
-fn bayBoundsGW(i:u32){if controls[10].z>.5{return;}let base=652394u+2u*(i%4u)+16u*(i/4u);var h=coastView[base];for(var k=1u;k<4u;k++){let v=coastView[base+k%2u+8u*(k/2u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[1355194u+i]=h;}
-fn wideBoundsGW(i:u32){if controls[10].z>.5{return;}var h=vec4f(-100.,100.,0.,-100.);let base=651370u+4u*(i%8u)+128u*(i/8u);
- for(var k=0u;k<16u;k++){let v=coastView[base+k%4u+32u*(k/4u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[652394u+i]=h;}
+ coastView[614506u+i]=vec4f(top+.003,low-.003,plume,roof);}
+fn bayBoundsGW(i:u32){if controls[10].z>.5{return;}let base=615530u+2u*(i%4u)+16u*(i/4u);var h=coastView[base];for(var k=1u;k<4u;k++){let v=coastView[base+k%2u+8u*(k/2u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[1205418u+i]=h;}
+fn wideBoundsGW(i:u32){if controls[10].z>.5{return;}var h=vec4f(-100.,100.,0.,-100.);let base=614506u+4u*(i%8u)+128u*(i/8u);
+ for(var k=0u;k<16u;k++){let v=coastView[base+k%4u+32u*(k/4u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[615530u+i]=h;}
 var<storage,read_write> coastView:array<vec4f>;
 
 fn lowerLevelGW(i:u32)->f32{return drawnSeaGW[i].x;}
@@ -1043,26 +1072,40 @@ fn classifyWashGW(i:u32){let base=vec2i(i32(i%48u),i32(i/48u))*8;var occupied=fa
  if a.w>.5{present=true;mixed=mixed||first.w<=.5||any(a.yz!=ref_);}
  }}
  let kind=select(select(0.,1.,wet),select(2.,3.,activeFlow),occupied);
- coastView[1761508u+i]=vec4f(ref_,select(0.,select(1.,2.,mixed),present),kind);}
-fn packCoast(n:u32){let i=n+172032u;if i<467050u{coastView[i]=packCoastValue(vec4f(0.),i,0.);}}
-fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}if i<172032u{return outerSurf[i-147456u];}
-
- if i>=466990u{
-
- let id=i-466990u;let f=f32(id);let group=floor(f/4.);let member=f%4.;
+ coastView[1549500u+i]=vec4f(ref_,select(0.,select(1.,2.,mixed),present),kind);}
+fn anchorGW(id:u32)->vec3f{
+ let f=f32(id);let group=floor(f/4.);let member=f%4.;
  let mid=group*5.7-32.;let tile=round((controls[2].x-mid)/68.4);
  let seed=vec2f(group,tile)+.57;let pick=diceLL(seed*3.4);
  let x=mid+tile*68.4+2.8*(pick-.5)+1.05*(member-1.5);
  let line=duneLineB(x);
  var z=line-5.2+5.5*diceLL(seed-1.7)+1.54*sin(f*33.4+tile);
+ let far=min(1.,abs(tile));let roam=vec2f(diceLL(vec2f(f,tile*7.3))-.5,diceLL(vec2f(tile*3.1,f+9.))-.5)*far;
  var size=(.68+.65*diceLL(seed+7.))*(.72+.44*cos(f*3.+pick));
  if id>=48u&&id<54u{z=line-4.+4.*pick;size=1.6+2.4*diceLL(seed+member);}
+ z+=roam.y*5.;size*=1.+.7*roam.x*roam.y*4.;
  if id>=54u{
- let driftX=array<f32,6>(-9.6,15.,-24.,8.7,-13.1,22.)[id-54u];
- let dx=driftX+54.*round((controls[2].x-driftX)/54.);
- let loc=vec2f(dx,10.8+2.7*sin(f*6.85+dx*.19));
- return vec4f(loc,select(.73,1.97,id==54u||id==55u),bed(loc));}
- let anchor=vec2f(x,z);return vec4f(anchor,size,bed(anchor));}
+  let driftX=array<f32,6>(-9.6,15.,-24.,8.7,-13.1,22.)[id-54u];
+  let lap=round((controls[2].x-driftX)/54.);let stray=(diceLL(vec2f(f,lap*5.7))-.5)*min(1.,abs(lap));
+  let dx=driftX+54.*lap+22.*stray;
+  return vec3f(dx,10.8+2.7*sin(f*6.85+dx*.19)+2.*stray,select(.73,1.97,id==54u||id==55u));}
+ return vec3f(x+14.*roam.x,z,size);}
+
+fn obstacleGW(p:vec2f)->f32{
+ if p.y<5.8{return 0.;}
+ var top=0.;
+ for(var id=select(54u,48u,p.y>11.);id<select(60u,54u,p.y>17.);id++){
+  let a=anchorGW(id);let d=p-a.xy;if dot(d,d)>.45*a.z*a.z{continue;}
+  let turn=6.28*diceLL(a.xy+17.);let axis=vec2f(cos(turn),sin(turn));
+  let local=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)))/a.z;
+  if id>=54u{let r=length(vec2f(max(abs(local.x)-.34,0.),local.y-.02))/.19;top=max(top,.2*a.z*sqrt(max(0.,1.-r*r)));}
+  else{let r=length(local/vec2f(.46,.5));top=max(top,.36*a.z*sqrt(max(0.,1.-r*r)));}}
+ return top;}
+
+fn packCoast(n:u32){let i=n+172032u;if i<467050u{coastView[i]=packCoastValue(vec4f(0.),i,0.);}}
+fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}if i<172032u{return outerSurf[i-147456u];}
+
+ if i>=466990u{let a=anchorGW(i-466990u);return vec4f(a.xy,a.z,bed(a.xy));}
  if i>=319534u{
 
  let k=i-319534u;let j=vec2i(i32(k%384u),i32(k/384u));let h=shore[k].y;

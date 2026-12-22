@@ -1,4 +1,6 @@
 import {shoreTrees} from './groveData.js'
+import {relief} from './terrain.js'
+import {rotate,unrotate} from './tumble.js'
 
 const RADIUS=.22,KNEE=.28,EYE=1.55,STEP=.1
 export const WORLD={west:-500,east:500,south:-40,north:960}
@@ -18,7 +20,7 @@ export function ground(x,y){
  const bank=ridge*(.92+.48*Math.sin(.31*x+.4)+.21*Math.cos(.79*x+.55*y))
  const jungle=smooth(1,16,z)*(1.7+.41*Math.sin(.27*x+.23*y)+.33*Math.cos(.53*y))
  const k=smooth(6.5,11.8,y)
- return beach+(sand+bank+jungle-beach)*k}
+ return beach+(sand+bank+jungle-beach)*k+relief(x,y)}
 
 export const trees=[]
 export function readTrees(data){
@@ -27,34 +29,30 @@ export function readTrees(data){
   const at=(146+j)*4,pose=(292+j)*4,kind=(438+j)*4
   const size=data[at+3],start=data[kind],end=data[kind+1]
   if(!(size>0&&end>start))continue
-  trees.push({j,x:data[at],y:data[at+1],z:data[at+2],size,c:data[pose],s:data[pose+1],bx:data[pose+2],bz:data[pose+3],start,end,variant:data[kind+3],seed:data[kind+2],reach:data[j*4],fall:null})
+  trees.push({j,x:data[at],y:data[at+1],z:data[at+2],size,c:data[pose],s:data[pose+1],bx:data[pose+2],bz:data[pose+3],start,end,variant:data[kind+3],seed:data[kind+2],reach:data[j*4],parts:null})
  }
  return trees
 }
 
-export function placeLocal(tree,p,top){
+export function placeLocal(tree,p,part){
  let [x,y,z]=p
- const f=top&&tree.fall
+ const f=part?.pose
  if(f){
-  const rx=x-f.px,ry=y-f.h,rz=z-f.pz,u=rx*f.dx+rz*f.dz,c=Math.cos(f.angle),s=Math.sin(f.angle)
-  const turned=u*c+ry*s
-  x=f.px+rx+f.dx*(turned-u+f.slip)
-  y=f.h-u*s+ry*c-f.drop
-  z=f.pz+rz+f.dz*(turned-u+f.slip)
+  const r=rotate(f.q,[x-f.px,y-f.py,z-f.pz])
+  x=f.px+r[0]+f.tx;y=f.py+r[1]+f.ty;z=f.pz+r[2]+f.tz
  }
  const hx=x*tree.c-z*tree.s,hz=x*tree.s+z*tree.c
  return [tree.x+tree.size*(hx+tree.bx*y),tree.y+tree.size*y,tree.z+tree.size*(hz+tree.bz*y)]
 }
 
-function toLocal(tree,p,top){
+export function toLocal(tree,p,part){
  let x=(p[0]-tree.x)/tree.size,y=(p[1]-tree.y)/tree.size,z=(p[2]-tree.z)/tree.size
  const hx=x-tree.bx*y,hz=z-tree.bz*y
  x=hx*tree.c+hz*tree.s;z=-hx*tree.s+hz*tree.c
- const f=top&&tree.fall
+ const f=part?.pose
  if(!f)return [x,y,z]
- const rx=x-f.px-f.dx*f.slip,ry=y+f.drop-f.h,rz=z-f.pz-f.dz*f.slip,u=rx*f.dx+rz*f.dz,c=Math.cos(f.angle),s=Math.sin(f.angle)
- const back=u*c-ry*s
- return [f.px+rx+f.dx*(back-u),f.h+u*s+ry*c,f.pz+rz+f.dz*(back-u)]
+ const r=unrotate(f.q,[x-f.tx-f.px,y-f.ty-f.py,z-f.tz-f.pz])
+ return [f.px+r[0],f.py+r[1],f.pz+r[2]]
 }
 
 export function eachTriangle(start,end,hits,visit){
@@ -126,17 +124,15 @@ function boxOverlap(lo,hi){return (t,at)=>t[at]<=hi[0]&&t[at+4]>=lo[0]&&t[at+1]<
 
 function near(x,z,y0,y1,found){
  for(const tree of trees){
-  const span=tree.reach+1+(tree.fall?4*tree.size:0)
+  const span=tree.reach+1+(tree.parts?4*tree.size:0)
   if(Math.abs(tree.x-x)>span||Math.abs(tree.z-z)>span)continue
-  const parts=tree.fall?2:1
-  for(let part=0;part<parts;part++){
-   const top=part===1
-   const a=toLocal(tree,[x,y0,z],top),b=toLocal(tree,[x,y1,z],top),pad=(RADIUS+.12)/tree.size
+  for(const part of tree.parts??[null]){
+   const a=toLocal(tree,[x,y0,z],part),b=toLocal(tree,[x,y1,z],part),pad=(RADIUS+.12)/tree.size
    const lo=[0,1,2].map(k=>Math.min(a[k],b[k])-pad),hi=[0,1,2].map(k=>Math.max(a[k],b[k])+pad)
    eachTriangle(tree.start,tree.end,boxOverlap(lo,hi),(ax,ay,az,ux,uy,uz,vx,vy,vz,kind)=>{
     if(!SOLID.has(kind))return
-    if(tree.fall){const mid=ay+(uy+vy)/3;if(top?mid<tree.fall.h:mid>=tree.fall.h)return}
-    const p=placeLocal(tree,[ax,ay,az],top),q=placeLocal(tree,[ax+ux,ay+uy,az+uz],top),r=placeLocal(tree,[ax+vx,ay+vy,az+vz],top)
+    if(part&&!part.keep([ax+(ux+vx)/3,ay+(uy+vy)/3,az+(uz+vz)/3]))return
+    const p=placeLocal(tree,[ax,ay,az],part),q=placeLocal(tree,[ax+ux,ay+uy,az+uz],part),r=placeLocal(tree,[ax+vx,ay+vy,az+vz],part)
     if(Math.max(p[1],q[1],r[1])<y0-RADIUS)return
     found(p,q,r)
    })
@@ -178,9 +174,9 @@ export function aim(origin,direction,reach,wanted){
  let best=null
  for(const tree of trees){
   const cx=tree.x-origin[0],cz=tree.z-origin[2],flat=Math.hypot(cx,cz)
-  if(flat>reach+tree.reach+(tree.fall?4*tree.size:0))continue
-  for(let part=0;part<(tree.fall?2:1);part++){
-   const top=part===1,o=toLocal(tree,origin,top),far=toLocal(tree,mad(origin,direction,1),top),d=sub(far,o)
+  if(flat>reach+tree.reach+(tree.parts?4*tree.size:0))continue
+  for(const part of tree.parts??[null]){
+   const o=toLocal(tree,origin,part),far=toLocal(tree,mad(origin,direction,1),part),d=sub(far,o)
    const limit=best?best.t:reach
    const slab=(t,at)=>{
     let enter=0,leave=limit
@@ -192,10 +188,13 @@ export function aim(origin,direction,reach,wanted){
    }
    eachTriangle(tree.start,tree.end,slab,(ax,ay,az,ux,uy,uz,vx,vy,vz,kind)=>{
     if(!wanted(kind))return
-    if(tree.fall){const mid=ay+(uy+vy)/3;if(top?mid<tree.fall.h:mid>=tree.fall.h)return}
     const t=rayTriangle(o,d,[ax,ay,az],[ax+ux,ay+uy,az+uz],[ax+vx,ay+vy,az+vz])
-    if(t>0&&t<(best?best.t:reach))best={t,tree,top,kind,local:mad(o,d,t),point:mad(origin,direction,t)}
+    if(t>0&&t<(best?best.t:reach)){const local=mad(o,d,t);if(!part||part.keep(local))best={t,tree,part,kind,local,point:mad(origin,direction,t)}}
    })
+   if(part){
+    const t=part.march(o,d,best?best.t:reach)
+    if(t>0&&t<(best?best.t:reach))best={t,tree,part,kind:0,local:mad(o,d,t),point:mad(origin,direction,t)}
+   }
   }
  }
  return best

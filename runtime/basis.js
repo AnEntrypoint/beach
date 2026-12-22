@@ -1,3 +1,5 @@
+import { cachedFetch } from './cache.js';
+
 const TRANSCODER = new URL('../vendor/basis-2.1.0/', import.meta.url);
 const BLOCK_BYTES = 16;
 
@@ -93,7 +95,7 @@ function transcodeInWorker(bytes, family) {
 export async function loadCompressed(device, url) {
   const target = targetFor(device);
   if (!target) return null;
-  const response = await fetch(url);
+  const response = await cachedFetch(url);
   if (!response.ok) throw new Error(url + ' answered ' + response.status);
   const { width, height, blockWidth, blockHeight, format, levels } = await transcodeInWorker(await response.arrayBuffer(), target.family);
   if (width % blockWidth || height % blockHeight) throw new Error(url + ' is not a whole number of blocks');

@@ -49,7 +49,7 @@ function mipmapper(device) {
   };
 }
 
-export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated, looks = [] }) {
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated, looks = [], later = [] }) {
   const timer = timed ? createTimer(device) : null;
   const presenter = createPresenter(device, canvasFormat);
   const sources = modules.map(m => m.shader).filter(Boolean);
@@ -125,7 +125,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   const baking = generated ? bakeTextures(device, { small }) : {};
   const pictures = Object.entries(textureSpecs).filter(([name, s]) => s.source && !(generated && bakedNames.includes(name)));
   const streamed = pictures.filter(([, spec]) => spec.later && !eager);
-  await Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
+  const uploading = Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
   for (const [name, spec] of streamed) {
     const stand = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: stand }, new Uint8Array(spec.later), { bytesPerRow: 4 }, [1, 1]);
@@ -185,7 +185,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     if (render) {
       const surface = pass.target === 'surface';
       code += 'struct Pixel{px:vec2u,uv:vec2f,layer:u32,level:u32}\n' + FULLSCREEN + (surface ? ENCODE : FINITE)
-        + '@fragment fn fragment_(x:Cover_)->@location(0) vec4f{return ' + (surface ? 'encode_' : 'finite_') + '(' + name + '(Pixel(vec2u(x.at.xy),x.uv,0u,0u)));}\n';
+        + '@fragment fn fragment_(x:Cover_)->@location(0) vec4f{let c=' + name + '(Pixel(vec2u(x.at.xy),x.uv,0u,0u));return ' + (pass.blend ? 'vec4f(encode_(c).rgb,c.a)' : (surface ? 'encode_' : 'finite_') + '(c)') + ';}\n';
     } else if (!entry.compute) {
       uniformed = true;
       code += 'struct Pass_{count:u32,dt:f32}\n';
@@ -209,7 +209,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     let pipeline;
     try {
       pipeline = render
-        ? await device.createRenderPipelineAsync({ label: name, layout: pipelineLayout, vertex: { module, entryPoint: 'vertex_' }, fragment: { module, entryPoint: 'fragment_', targets: [{ format: formatOf(pass.target) }] } })
+        ? await device.createRenderPipelineAsync({ label: name, layout: pipelineLayout, vertex: { module, entryPoint: 'vertex_' }, fragment: { module, entryPoint: 'fragment_', targets: [{ format: formatOf(pass.target), ...(pass.blend ? { blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } } : {}) }] } })
         : await device.createComputePipelineAsync({ label: name, layout: pipelineLayout, compute: { module, entryPoint: entry.compute ? name : 'main_' } });
     } catch (error) {
       const info = await module.getCompilationInfo();
@@ -226,22 +226,32 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       return found;
     };
     const every = pass.every?.[tier] ?? 1;
-    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
+    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, blend: pass.blend === true, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
   }
 
   let built = 0, sharp = false;
+  const awaited = new Set(later);
   const steps = new Array(chosen.length);
   const forget = () => { for (const step of steps) step?.cache.clear(); };
   async function compile(late) {
+    const due = pass => Boolean(pass.late) === late && !awaited.has(pass.when);
+    const total = chosen.filter(due).length;
+    await assemble(due, () => { if (!late) progress(++built, total); });
+  }
+  async function assemble(due, done) {
     const results = await Promise.allSettled(chosen.map(async (pass, slot) => {
-      if (Boolean(pass.late) !== late) return;
+      if (!due(pass)) return;
       steps[slot] = await build(pass, slot);
-      if (!late) progress(++built, chosen.filter(p => !p.late).length);
+      done?.();
     }));
     const failed = results.filter(r => r.status === 'rejected').map(r => r.reason.message);
     if (failed.length) throw new Error(failed.join('\n'));
   }
-  const [baked] = await Promise.all([baking, compile(false)]);
+  function summon(flag) {
+    if (!awaited.delete(flag)) return;
+    assemble(pass => pass.when === flag).catch(error => console.error(error));
+  }
+  const [baked] = await Promise.all([baking, compile(false), uploading]);
   for (const [name, texture] of Object.entries(baked)) {
     images.set(name, texture.createView());
     loadedTextures.push(texture);
@@ -274,6 +284,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       && (!step.when || flags.has(step.when))
       && (!step.sim || sim.run)
       && (step.sim ? ticks : frames) % step.every === 0;
+    for (const flag of flags) summon(flag);
     const running = steps.filter(step => step && due(step));
     for (const step of running) if (step.uniformed) asTime[step.slot * SLOT / 4 + 1] = (step.sim ? sim.dt : sim.frame) * step.every;
     device.queue.writeBuffer(uniforms, 0, uniformData);
@@ -285,7 +296,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       if (step.render) {
         close();
         const view = step.targetName === 'surface' ? surface : screens.get(step.targetName).view;
-        const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], timestampWrites: timer?.writes(step.name) });
+        const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: step.blend ? 'load' : 'clear', storeOp: 'store' }], timestampWrites: timer?.writes(step.name) });
         pass.setPipeline(step.pipeline);
         pass.setBindGroup(0, step.bindGroup());
         pass.draw(3);

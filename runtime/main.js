@@ -11,7 +11,7 @@ import { createStats } from './stats.js';
 import * as navigatorB from '../game/navigatorB.js';
 import { createWoodcraft } from './woodcraft.js';
 
-const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough', 'atmosphere', 'soft'];
+const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough', 'atmosphere', 'terrain', 'ocean', 'cover', 'soft'];
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };
@@ -49,8 +49,10 @@ async function start() {
   measure();
 
   say('Reading the shore…');
-  const [front, ...rest] = await Promise.all(MODULES.map(name => import('../game/' + name + '.js')));
-  const { tickFell, fellFrame } = await import('../game/fell.js');
+  const names = options.room ? [...MODULES, 'figures'] : MODULES;
+  const [front, ...rest] = await Promise.all(names.map(name => import('../game/' + name + '.js')));
+  const fell = await import('../game/fell.js');
+  const { tickFell, fellFrame } = fell;
   const light = pointer.touch || options.fast;
   const [phone, wide] = await Promise.all(['phoneFrame', 'wideFrame'].map(name => import('../game/' + name + '.js')));
   const standIn = phone.passes.map(pass => ({ ...pass, standIn: true }));
@@ -60,14 +62,15 @@ async function start() {
   const config = {
     canvas: screen,
     modules,
-    names: MODULES,
-    passes: [...(!light && options.bench ? front.passes.filter(pass => pass.shader !== 'phoneBakeGW') : bakes), ...(options.props ? rest[MODULES.indexOf('soft') - 1].passes : []), ...layout],
+    names,
+    passes: [...(!light && options.bench ? front.passes.filter(pass => pass.shader !== 'phoneBakeGW') : bakes), ...(options.props ? rest[MODULES.indexOf('soft') - 1].passes : []), ...layout, ...(options.room ? rest[names.indexOf('figures') - 1].figurePasses(light) : [])],
     timed: options.timed,
     tier: options.tier,
     small: pointer.touch,
     eager: options.bench !== null,
     generated: options.generated,
     looks: options.looks,
+    later: options.woodcraft || options.room ? [] : ['fire', 'felled', 'air'],
     progress: (done, total) => say('Building the tide… ' + done + ' of ' + total),
     lost: message => say('The graphics device was lost. Reload the page. ' + message),
   };
@@ -77,12 +80,15 @@ async function start() {
   const woodcraft = options.woodcraft ? createWoodcraft(boxes, input.controls) : { wishes: () => ({}) };
   const read = (name, length) => machine.read(name, length);
   globalThis.gpu = gpuApi(modules, machine);
+  const room = options.room ? (await import('../net/room.js')).joinRoom({ name: options.room, relay: options.relay, front, fell, read }) : null;
+  if (room) globalThis.beachRoom = room.api;
   for (const handler of listeners.gpu) handler();
 
   const skip = new Set();
   const flags = new Set();
-  const ceiling = Math.min(devicePixelRatio, 1);
-  const adapt = options.fixed ? () => ceiling : createScale(ceiling);
+  const dense = Math.min(devicePixelRatio, 1);
+  const ceiling = options.fixed ? dense : Math.min(devicePixelRatio, 2);
+  const adapt = options.fixed ? () => ceiling : createScale(ceiling, dense);
   const pace = createPacer(options.cap);
   const clock = createSimClock(options.tier === 2 ? 30 : 60);
   const report = options.shown ? createStats(document.getElementById('stats')) : null;
@@ -109,14 +115,18 @@ async function start() {
     const sim = bench ? { run: true, dt, frame: dt } : clock(dt, front.urgent());
     front.setSimDt(sim.dt);
     if (sim.run) front.setBank(++ticks % 2 ? 147456 : 0);
+    room?.before(sim);
     front.step(dt);
-    const burning = !bench && tickFell(dt, { read, view: front.pose(), ...woodcraft.wishes() });
+    const wishes = woodcraft.wishes();
+    room?.strike(wishes, front.pose());
+    const burning = !bench && tickFell(dt, { read, view: front.pose(), ...wishes });
     releaseLockWhenFree();
     for (const handler of listeners.frame) handler(now / 1000, dt);
     flags.clear();
     if (audio.state === 'running') flags.add('audio');
     if (burning) flags.add('fire');
     if (!bench) fellFrame(flags);
+    room?.after(sim, flags);
     machine.render({ size: [width, height], outputSize, flags, skip, sim });
     input.settle();
     report?.(now, width, height, machine.timings);

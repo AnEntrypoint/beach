@@ -1,330 +1,449 @@
-import {trees,readTrees,slide,aim,ground,placeLocal,eachTriangle,LEAF_KINDS} from './walk.js'
-import {shoreTrees} from './groveData.js'
+import {trees,readTrees,slide,aim,ground,placeLocal,toLocal,eachTriangle,LEAF_KINDS} from './walk.js'
+import {MATERIALS,materialOf} from './materials.js'
+import * as matter from './breakage.js'
+import {RECORDS,REC,RECS,EMIT,EMITTERS,CHIP,CHIPS,CHARS,LIGHTS,GRIDS,GRID_SLOTS,GRID_SIZE,TOTAL,AIR,breakShader} from './breakView.js'
+import {fireShader,AIR_CELLS} from './fireView.js'
+import {createBody,recentre,settle,pivot,stepBody,rotate,poseOf} from './tumble.js'
+import {strikeSound,breakSound,crashSound,crackleSound} from './breakSound.js'
 
-const SLOTS=146,STRIDE=4,FLAMES=48,FLAME_AT=1+SLOTS*STRIDE,WIND=[.83,.56]
-export const fellData=new Float32Array((FLAME_AT+FLAMES*2)*4)
-export const fellBuffers={fellGW:fellData}
+export const fellData=new Float32Array(TOTAL*4)
+const words=new Uint32Array(fellData.buffer)
+export const fellBuffers={fellGW:fellData,fireGW:new Float32Array(AIR_CELLS*4)}
 export const fellTextures={flameView:{format:'rgba16float',size:.5}}
 export const fellState=new Map()
-export const fellShader=`
-var<storage,read> fellGW:array<vec4f>;
-var<private> fellHitGW:vec4f;
-var<private> fellGlowGW:f32;
-fn fellStampGW()->f32{return fellGW[0].x;}
-fn fellAtGW(j:u32,xz:vec2f)->u32{let base=1u+4u*j;let w=fellGW[base+3u].w;
- if w<.5||any(abs(fellGW[base].xy-xz)>vec2f(.06)){return 0u;}return u32(w);}
-fn fellBackGW(v:vec3f,dir:vec2f,turn:vec2f)->vec3f{
- let u=dot(v.xz,dir);let side=v.xz-dir*u;let flat_=side+dir*(u*turn.x-v.y*turn.y);
- return vec3f(flat_.x,u*turn.y+v.y*turn.x,flat_.y);}
-fn fellPivotGW(cutA:vec4f,cutB:vec4f,cutC:vec4f)->vec3f{let xz=cutC.xy+cutB.xy*cutC.z;return vec3f(xz.x,cutA.z,xz.y);}
-fn fellShiftGW(cutB:vec4f,cutC:vec4f)->vec3f{return vec3f(-cutB.x*cutB.w,cutC.w,-cutB.y*cutB.w);}
-fn fellForthGW(v:vec3f,dir:vec2f,turn:vec2f)->vec3f{return fellBackGW(v,dir,vec2f(turn.x,-turn.y));}
-fn fellHashGW(p:vec3f)->f32{var a=fract(p*.1031);a+=dot(a,a.zyx+31.32);return fract((a.x+a.y)*a.z);}
-fn fellBoundsGW(j:u32,lo:vec3f,hi:vec3f)->mat2x3f{
- let at_=1u+4u*j;let cutA=fellGW[at_];let cutB=fellGW[at_+1u];let cutC=fellGW[at_+2u];
- var low=vec3f(1e4);var high=vec3f(-1e4);
- if lo.y<cutA.z{low=lo;high=vec3f(hi.x,min(hi.y,cutA.z),hi.z);}
- if hi.y>=cutA.z{let pivot=fellPivotGW(cutA,cutB,cutC);let spin=vec2f(cos(cutA.w),sin(cutA.w));let under=vec3f(lo.x,max(lo.y,cutA.z),lo.z);
-  for(var k=0u;k<8u;k++){let corner=select(under,hi,vec3<bool>((k&1u)!=0u,(k&2u)!=0u,(k&4u)!=0u));
-   let p=pivot+fellForthGW(corner-pivot,cutB.xy,spin)-fellShiftGW(cutB,cutC);low=min(low,p);high=max(high,p);}}
- return mat2x3f(low,high);}
-fn fellNoiseGW(p:vec3f)->f32{let i=floor(p);let f=p-i;let w=f*f*(3.-2.*f);let x=vec2f(1.,0.);
- return mix(mix(mix(fellHashGW(i),fellHashGW(i+x.xyy),w.x),mix(fellHashGW(i+x.yxy),fellHashGW(i+x.xxy),w.x),w.y),
-  mix(mix(fellHashGW(i+x.yyx),fellHashGW(i+x.xyx),w.x),mix(fellHashGW(i+x.yxx),fellHashGW(i+1.),w.x),w.y),w.z);}
-fn fellCharGW(color:vec3f,light:vec3f,leaf:bool)->vec3f{
- let burn=fellHitGW.w;if burn<=0.{return color;}
- let q=fellHitGW.xyz;let grain=fellNoiseGW(q*vec3f(9.,4.,9.));
- let amount=smoothstep(0.,.34,burn*1.7-.3*grain);
- let ash=smoothstep(.62,.9,fellNoiseGW(q*13.+7.))*smoothstep(.45,.9,burn);
- let black=mix(vec3f(.016,.012,.011),vec3f(.19,.175,.16),ash)*(.35+.75*light);
- let scorched=select(color*vec3f(.55,.4,.3),color*vec3f(1.15,.62,.24),leaf);
- var out=mix(color,scorched,smoothstep(0.,.45,amount));out=mix(out,black,smoothstep(.35,1.,amount));
- let cells=fellNoiseGW(q*vec3f(19.,9.,19.)+vec3f(0.,-fellGW[0].z*.35,0.));
- let ember=smoothstep(.66,.86,cells)*smoothstep(.3,.8,amount)*(fellGlowGW*.75+.08*(1.-smoothstep(.9,1.,burn)));
- return out+vec3f(1.35,.27,.015)*ember*(.75+.25*sin(fellGW[0].z*7.+40.*grain));}
-fn fellLightGW(pos:vec3f,n:vec3f)->vec3f{
- var sum=vec3f(0.);let count=min(u32(fellGW[0].y),48u);
- for(var k=0u;k<count;k+=4u){let a=fellGW[585u+2u*k];let b=fellGW[586u+2u*k];
-  let to=a.xyz+vec3f(0.,b.x*.45,0.)-pos;let d2=dot(to,to);
-  sum+=vec3f(1.9,.66,.16)*b.y*a.w*(.45+.55*max(0.,dot(n,to*inverseSqrt(max(d2,.01)))))/(.5+d2);}
- return sum;}
-fn fellWoodGW(q:vec3f,cutA:vec4f,cutB:vec4f,cutC:vec4f)->bool{
- let rel=q.xz-cutC.xy;let a=-dot(rel,cutB.xy);
- return cutB.z>0.&&a>cutC.z*(1.-1.5*cutB.z)+abs(q.y-cutA.z)*1.25&&dot(rel,rel)<cutC.z*cutC.z*2.6;}
-fn fellFaceGW(o:vec3f,d:vec3f,size:f32,far:f32,side:f32,cutA:vec4f,cutB:vec4f,cutC:vec4f)->vec2f{
- var best=vec2f(far,9.);let a0=cutC.z*(1.-1.5*cutB.z);
- let a=-dot(o.xz-cutC.xy,cutB.xy);let da=-dot(d.xz,cutB.xy);
- let flat_=(cutA.z-o.y)/d.y;let slope=-(o.y-cutA.z-side*(a-a0)/1.25)/(d.y-side*da/1.25);
- for(var k=0;k<2;k++){
-  let tau=select(flat_,slope,k==1);let t=tau*size;if !(t>.026&&t<best.x){continue;}
-  let rel=o.xz+d.xz*tau-cutC.xy;let along=-dot(rel,cutB.xy);
-  if dot(rel,rel)>=cutC.z*cutC.z||(k==0&&cutB.z>0.&&along>a0)||(k==1&&(cutB.z<=0.||along<a0)){continue;}
-  best=vec2f(t,select(0.,side,k==1));}
- return best;}
-fn fellSpanGW(o:vec3f,d:vec3f,centre:vec3f,radii:vec3f)->vec2f{
- let p=(o-centre)/radii;let v=d/radii;let a=dot(v,v);let b=dot(p,v);let c=dot(p,p)-1.;let disc=b*b-a*c;
- if disc<=0.{return vec2f(1.,0.);}let root=sqrt(disc);return vec2f((-b-root)/a,(-b+root)/a);}
-fn traceFlameGW(p:Pixel)->vec4f{
- let count=min(u32(fellGW[0].y),48u);if count==0u{return vec4f(0.);}
- let e=eyeB();let ray=viewRay(p.uv);let time=fellGW[0].z;
- let plant=textureSampleLevel(groveView,nearestSampler,p.uv,0.).w;
- let limit=select(70.,plant,plant>.01&&plant<179.);
- let jitter=.5;
- var color=vec3f(0.);var alpha=0.;
- for(var k=0u;k<count&&alpha<.985;k++){
-  let a=fellGW[585u+2u*k];let b=fellGW[586u+2u*k];
-  let base=a.xyz;let radius=a.w;let height=b.x;let power=b.y;let seed=b.z;
-  let span=fellSpanGW(e,ray,base+vec3f(0.,height*.5,0.),vec3f(radius*1.45,height*.62,radius*1.45));
-  let t0=max(span.x,.05);let t1=min(span.y,limit+radius*.6);
-  if t1<=t0{continue;}
-  let steps=18;let dt=(t1-t0)/f32(steps);
-  for(var s=0;s<steps&&alpha<.985;s++){
-   let pos=e+ray*(t0+(f32(s)+jitter)*dt);let q=(pos-base)/vec3f(radius,height,radius);
-   let rise=clamp(q.y,0.,1.);
-   let flow=vec3f(pos.x*4.2,pos.y*2.6-time*5.2,pos.z*4.2)/(.55+radius)+seed;
-   let n=.64*fellNoiseGW(flow)+.36*fellNoiseGW(flow*2.3-vec3f(0.,time*3.1,0.));
-   let sway=vec2f(fellNoiseGW(vec3f(pos.y*2.2-time*2.6,seed,time*.7))-.5,fellNoiseGW(vec3f(pos.y*2.2-time*2.3,seed+9.,time*.6))-.5);
-   let reach=length(q.xz+sway*rise*1.5)/max(.12,1.-.82*rise);
-   let body=smoothstep(0.,.8,(n-.5)*3.2+1.-reach-rise*.75)*smoothstep(0.,.1,q.y+.04);
-   if body<=0.{continue;}
-   let heat=clamp(body*(1.25-rise*1.15)+(n-.5)*.9,0.,1.);
-   var glow=mix(vec3f(.27,.014,.002),vec3f(.82,.115,.001),smoothstep(.08,.48,heat));
-   glow=mix(glow,vec3f(1.08,.36,.008),smoothstep(.48,.82,heat));
-   glow=mix(glow,vec3f(1.12,.72,.16),smoothstep(.82,1.,heat));
-   let cover=1.-exp(-body*dt*(3.2+3.*power)/(.3+radius));
-   color+=(1.-alpha)*cover*glow*(.75+.3*power);alpha+=(1.-alpha)*cover*.82;}}
- var smoke=vec3f(0.);var veil=0.;
- for(var k=0u;k<count&&veil<.85;k+=3u){
-  let a=fellGW[585u+2u*k];let b=fellGW[586u+2u*k];if b.w<=0.{continue;}
-  let height=b.x*3.2;let radius=a.w*2.1;let base=a.xyz+vec3f(0.,b.x*.7,0.);
-  let centre=base+vec3f(.83,0.,.56)*height*.22+vec3f(0.,height*.5,0.);
-  let span=fellSpanGW(e,ray,centre,vec3f(radius+height*.2,height*.55,radius+height*.2));
-  let t0=max(span.x,.05);let t1=min(span.y,limit);if t1<=t0{continue;}
-  let dt=(t1-t0)/8.;
-  for(var s=0;s<8&&veil<.8;s++){
-   let pos=e+ray*(t0+(f32(s)+jitter)*dt);let rise=clamp((pos.y-base.y)/height,0.,1.);
-   let drift=pos.xz-base.xz-vec2f(.83,.56)*rise*rise*height*.45;
-   let flow=vec3f(pos.x*1.9-time*.7,pos.y*1.6-time*1.5,pos.z*1.9)+b.z;
-   let n=.66*fellNoiseGW(flow)+.34*fellNoiseGW(flow*2.7);
-   let body=smoothstep(0.,.45,(n-.42)*2.2+.45-length(drift)/(radius*(.45+rise)))*smoothstep(0.,.22,rise)*(1.-smoothstep(.6,1.,rise));
-   let cover=1.-exp(-body*dt*2.6*b.w);
-   smoke+=(1.-veil)*cover*mix(vec3f(.055,.038,.032),vec3f(.19,.165,.175),rise);veil+=(1.-veil)*cover;}}
- return vec4f(color+smoke*(1.-alpha),alpha+veil*(1.-alpha));}
-`
-
+export const fellShader=breakShader+fireShader
+export const WIND={x:850,z:573,speed:600}
+const STRIKE_ENERGY=60,FIRE_STEP=.2,SMOKE_TAIL=4
 
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
-const smooth=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t)}
-const keyOf=tree=>Math.round(tree.x*8)+','+Math.round(tree.z*8)
-const stone=tree=>tree.variant>=15&&tree.variant<21
-const heightOf=tree=>shoreTrees[tree.start*4+5]
+const keyOf=tree=>matter.hashInt(Math.round(tree.x*8),Math.round(tree.z*8))&0x7fffffff
+const materialAt=tree=>MATERIALS[materialOf(tree.variant)]
+const scaleOf=tree=>tree.size*1000
+const millimetres=(tree,p)=>[Math.round(p[0]*scaleOf(tree)),Math.round(p[1]*scaleOf(tree)),Math.round(p[2]*scaleOf(tree))]
 
-const points=new Map()
-function flamePoints(tree){
- const wanted=tree.size>2?9:4
- let found=points.get(tree.start+':'+wanted)
- if(found)return found
- const all=[]
- let n=0
- eachTriangle(tree.start,tree.end,null,(ax,ay,az,ux,uy,uz,vx,vy,vz)=>{if(n++%5===0)all.push([ax+(ux+vx)/3,ay+(uy+vy)/3,az+(uz+vz)/3])})
- found=[all.reduce((best,p)=>p[1]<best[1]?p:best,all[0]??[0,0,0])]
- const apart=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])
- while(found.length<wanted&&all.length){
-  let far=null,most=-1
-  for(const p of all){let d=Infinity;for(const q of found)d=Math.min(d,apart(p,q));if(d>most){most=d;far=p}}
-  found.push(far)
- }
- for(let pass=0;pass<6&&all.length;pass++){
-  const sums=found.map(()=>[0,0,0,0])
-  for(const p of all){let best=0,d=Infinity;found.forEach((q,k)=>{const e=apart(p,q);if(e<d){d=e;best=k}});const s=sums[best];s[0]+=p[0];s[1]+=p[1];s[2]+=p[2];s[3]++}
-  found=found.map((q,k)=>sums[k][3]?[sums[k][0]/sums[k][3],sums[k][1]/sums[k][3],sums[k][2]/sums[k][3]]:q)
- }
- points.set(tree.start+':'+wanted,found)
- return found
-}
+let gridsUsed=0,clock=0,version=1,ticks=0
+const chips=[]
+const STILL={px:0,py:0,pz:0,q:[0,0,0,1],tx:0,ty:0,tz:0}
 
-function section(tree,h,cx,cz){
- const cuts=[]
- eachTriangle(tree.start,tree.end,(t,at)=>t[at+1]<=h&&t[at+5]>=h,(ax,ay,az,ux,uy,uz,vx,vy,vz,kind)=>{
-  if(LEAF_KINDS.has(kind)||kind===10)return
-  const p=[[ax,ay,az],[ax+ux,ay+uy,az+uz],[ax+vx,ay+vy,az+vz]],edge=[]
-  for(let k=0;k<3;k++){const a=p[k],b=p[(k+1)%3];if((a[1]<h)!==(b[1]<h)){const s=(h-a[1])/(b[1]-a[1]);edge.push([a[0]+(b[0]-a[0])*s,a[2]+(b[2]-a[2])*s])}}
-  if(edge.length===2)cuts.push([(edge[0][0]+edge[1][0])/2,(edge[0][1]+edge[1][1])/2])
+function geometry(tree){
+ const wood=[],all=[],stone=materialAt(tree).shape==='lump',k=scaleOf(tree)
+ eachTriangle(tree.start,tree.end,null,(ax,ay,az,ux,uy,uz,vx,vy,vz,kind)=>{
+  const leaf=LEAF_KINDS.has(kind)
+  const t=[ax,ay,az,ax+ux,ay+uy,az+uz,ax+vx,ay+vy,az+vz].map(v=>Math.round(v*k))
+  t.push(leaf?1:0)
+  all.push(t)
+  if(!leaf&&(stone||kind!==10))wood.push(t)
  })
- if(cuts.length<3)return null
- cuts.sort((a,b)=>Math.hypot(a[0]-cx,a[1]-cz)-Math.hypot(b[0]-cx,b[1]-cz))
- const limit=.45/tree.size
- let x=cuts[0][0],z=cuts[0][1],near=[]
- for(let pass=0;pass<3;pass++){
-  near=cuts.filter(p=>Math.hypot(p[0]-x,p[1]-z)<limit)
-  x=near.reduce((s,p)=>s+p[0],0)/near.length;z=near.reduce((s,p)=>s+p[1],0)/near.length
- }
- const r=near.reduce((s,p)=>s+Math.hypot(p[0]-x,p[1]-z),0)/near.length
- return {x,z,r:clamp(r*1.08,.01,.4/tree.size)}
+ wood.all=all
+ return wood
 }
 
 function entry(tree){
  const key=keyOf(tree)
- let found=fellState.get(key)
- if(!found)fellState.set(key,found={key,cut:null,burn:0,heat:0,lit:false,igniteY:0,settle:0})
- return found
+ let state=fellState.get(key)
+ if(state)return state
+ if(fellState.size>=RECORDS)return null
+ const inst=matter.createInstance(key,materialOf(tree.variant),geometry(tree))
+ if(!inst.triangles.all.length)return null
+ fellState.set(key,state={key,inst,record:fellState.size,motions:[null],bodies:[null],parts:null,grids:[],sent:[],fireSent:0,settle:0,tree})
+ return state
+}
+
+function partsOf(state){
+ const {inst,tree}=state,k=scaleOf(tree)
+ return inst.pieces.map((piece,index)=>{
+  const mm=p=>[p[0]*k,p[1]*k,p[2]*k]
+  return {
+   pose:state.motions[index],
+   keep:p=>{const q=mm(p);return matter.keeps(piece,q)&&!matter.carvedAt(inst,q)},
+   march:(o,d,limit)=>{
+    if(!inst.regions.length)return -1
+    const length=Math.hypot(...d)
+    for(let s=0;s<limit*length;s+=.012/tree.size){
+     const t=s/length,q=mm([o[0]+d[0]*t,o[1]+d[1]*t,o[2]+d[2]*t])
+     if(matter.solidAt(inst,q)&&matter.keeps(piece,q))return t
+    }
+    return -1
+   },
+  }
+ })
+}
+
+function applyFalls(){
+ for(const tree of trees){
+  const state=fellState.get(keyOf(tree))
+  if(!state){tree.parts=null;continue}
+  state.tree=tree
+  tree.parts=state.inst.pieces.length>1||state.inst.regions.length?state.parts??=partsOf(state):null
+ }
 }
 
 export function eyeOf(view){return [view.x,ground(view.x,view.z)+1.55,view.z]}
 export function lookOf(view){return [Math.sin(view.yaw)*Math.cos(view.tilt),-Math.sin(view.tilt),-Math.cos(view.yaw)*Math.cos(view.tilt)]}
 
-export function chop(view){
- const eye=eyeOf(view),dir=lookOf(view),hit=aim(eye,dir,3.4,kind=>!LEAF_KINDS.has(kind)&&kind!==10)
- if(!hit||hit.tree.variant>=15)return false
- const {tree}=hit,state=entry(tree)
- if(state.cut&&state.cut.phase>0)return false
- if(!state.cut){
-  const h=clamp(hit.local[1],.3/tree.size,1.1/tree.size),cap=section(tree,h,hit.local[0],hit.local[2])
-  if(!cap||heightOf(tree)-h<.35/tree.size)return false
-  state.cut={h,cap,strikes:0,phase:0,angle:0,omega:0,drop:0,slip:0,shake:0,dx:1,dz:0,px:cap.x,pz:cap.z,max:1.5,rest:1.57}
- }
- const cut=state.cut
- cut.strikes++;cut.shake=1
- const flat=Math.hypot(dir[0],dir[2])||1,wx=dir[0]/flat,wz=dir[2]/flat
- cut.dx=wx*tree.c+wz*tree.s;cut.dz=-wx*tree.s+wz*tree.c
- cut.px=cut.cap.x+cut.dx*cut.cap.r;cut.pz=cut.cap.z+cut.dz*cut.cap.r
- if(cut.strikes>=3){
-  const long=(heightOf(tree)-cut.h)*tree.size
-  cut.phase=1;cut.angle=.04;cut.omega=.12;cut.length=long
-  const floor=Math.max(0,cut.h-cut.cap.r*1.15)
-  cut.max=touching(tree,cut,0,.04)
-  cut.rest=touching(tree,cut,floor,.5)
- }
- return true
-}
-
-export function ignite(view){
- const hit=aim(eyeOf(view),lookOf(view),9,kind=>kind!==10)
- if(!hit||stone(hit.tree))return false
- const state=entry(hit.tree)
- if(state.burn>=1)return false
- state.lit=true;state.heat=1;state.igniteY=hit.local[1]
- return true
-}
-
-function touching(tree,cut,drop,from){
- const samples=[]
- let n=0
- eachTriangle(tree.start,tree.end,null,(ax,ay,az,ux,uy,uz,vx,vy,vz,kind)=>{
-  const leaf=LEAF_KINDS.has(kind)
-  if(n++%(leaf?9:4)===0&&ay>cut.h+1.4/tree.size)samples.push([ax,ay,az,leaf?-2.6:-.06])
- })
- for(let angle=from;angle<2.5;angle+=.02){
-  const probe={...tree,fall:{h:cut.h,angle,dx:cut.dx,dz:cut.dz,px:cut.px,pz:cut.pz,drop,slip:drop?cut.cap.r*2.6:0}}
-  for(const p of samples){const w=placeLocal(probe,p,true);if(w[1]-ground(w[0],w[2])<p[3])return angle}
- }
- return 2.5
-}
-
-function fall(cut,dt){
- cut.shake=Math.max(0,cut.shake-dt*2.2)
- if(cut.phase===1){
-  cut.omega+=dt*1.5*9.81/Math.max(.6,cut.length)*Math.sin(cut.angle)
-  cut.angle+=cut.omega*dt
-  if(cut.angle>=cut.max){cut.angle=cut.max;cut.omega*=-.22;if(Math.abs(cut.omega)<.25){cut.phase=2;cut.from=cut.angle;cut.slide=0}}
- }else if(cut.phase===2){
-  cut.slide=Math.min(1,cut.slide+dt*2.4)
-  cut.angle=cut.from+(cut.rest-cut.from)*cut.slide*cut.slide
-  cut.drop=Math.max(0,cut.h-cut.cap.r*1.15)*cut.slide*cut.slide
-  cut.slip=cut.cap.r*2.6*cut.slide*cut.slide
-  if(cut.slide>=1)cut.phase=3
- }
-}
-
-const shownAngle=cut=>cut.angle+(cut.phase===0?.022*Math.sin(cut.shake*38)*cut.shake:0)
-const fallOf=cut=>({h:cut.h,angle:shownAngle(cut),dx:cut.dx,dz:cut.dz,px:cut.px,pz:cut.pz,drop:cut.drop,slip:cut.slip})
-
-function centre(tree,state){
- const mid=[0,heightOf(tree)*.6,0]
- return placeLocal(tree,mid,Boolean(state?.cut&&mid[1]>=state.cut.h))
-}
-
-export function simulate(dt){
- const burning=[]
- for(const state of fellState.values()){
-  if(state.cut){fall(state.cut,dt);if(state.cut.phase===1||state.cut.phase===2||state.cut.shake>0)state.settle=20}
- }
- for(const tree of trees){
-  const state=fellState.get(keyOf(tree))
-  tree.fall=state?.cut?fallOf(state.cut):null
-  if(state?.lit&&state.burn<1)burning.push([tree,state,smooth(0,.14,state.burn)*(1-smooth(.62,1,state.burn))])
- }
- for(const [tree,state] of burning){
-  state.burn=Math.min(1,state.burn+dt/(14+9*tree.size))
-  state.settle=20
-  if(state.burn>=1)state.lit=false
- }
- for(const other of trees){
-  if(stone(other))continue
-  const known=fellState.get(keyOf(other))
-  if(known&&(known.lit||known.burn>0))continue
-  let gain=0
-  for(const [tree,,power] of burning){
-   const dx=other.x-tree.x,dz=other.z-tree.z,d=Math.hypot(dx,dz)
-   if(d>7)continue
-   const downwind=Math.max(0,(dx*WIND[0]+dz*WIND[1])/(d||1))
-   const gap=d-(tree.reach+other.reach)*.42-downwind*1.1
-   gain+=power*Math.max(0,1.5-Math.max(0,gap))*.16
+function samplesOf(state,piece){
+ const out=[]
+ const push=(x,y,z)=>{if(matter.keeps(piece,[x,y,z]))out.push([x/1000,y/1000,z/1000])}
+ for(const t of state.inst.triangles)for(let n=0;n<9;n+=3)push(t[n],t[n+1],t[n+2])
+ for(const clip of piece.clips){
+  if(Math.abs(clip.n[1])<700)continue
+  for(const region of state.inst.regions){
+   const h=(clip.off-region.axis.a[1])/((region.axis.b[1]-region.axis.a[1])||1),r=region.radius*.9
+   const x=region.axis.a[0]+(region.axis.b[0]-region.axis.a[0])*h,z=region.axis.a[2]+(region.axis.b[2]-region.axis.a[2])*h,y=clip.off+clip.sgn*30
+   push(x+r,y,z);push(x-r,y,z);push(x,y,z+r);push(x,y,z-r)
   }
-  if(!gain){if(known?.heat)known.heat=Math.max(0,known.heat-dt*.1);continue}
-  const state=entry(other)
-  state.heat+=gain*dt
-  if(state.heat>=1){state.lit=true;state.igniteY=.1}
  }
- return burning
+ return out
 }
 
-let version=1,last='',clock=0,pending=false,since=99
-export function fellActive(){return trees.some(tree=>{const state=fellState.get(keyOf(tree));return Boolean(state&&(state.cut||state.burn>0||state.lit))})}
-export function fellFrame(flags){if(fellData[0]>0&&fellActive())flags.add('felled')}
+const underOf=state=>p=>{
+ const size=state.tree.size,w=placeLocal(state.tree,[p[0]/size,p[1]/size,p[2]/size])
+ return ground(w[0],w[2])-w[1]
+}
 
-export function pack(burning,view,dt){
- clock+=dt
- fellData.fill(0,4)
+function moveBody(state,index,body){
+ const m=MATERIALS[state.inst.material]
+ body.bounce=.08+m.brittle/1100
+ body.grip=.55+m.fibrous/700
+ body.sink=Math.min(.05,m.density/90000)
+ state.bodies[index]=body
+ state.motions[index]=poseOf(body,state.tree.size)
+}
+
+function launch(state,made){
+ const {inst,tree}=state,size=tree.size,under_=underOf(state)
+ const {under,over,clip}=made
+ const parent=state.bodies[under]
+ const n=clip.n.map(v=>v/1024),level=Math.hypot(n[0],n[2])
+ const flat=Math.hypot(made.towards[0],made.towards[2])||1,dx=made.towards[0]/flat,dz=made.towards[2]/flat
+ state.motions[over]=state.motions[over]??null
+ state.parts=null
+ if(parent){
+  for(const [index,sign] of [[under,-1],[over,1]]){
+   const points=samplesOf(state,inst.pieces[index])
+   if(!points.length)continue
+   const body=recentre(parent,points),away=rotate(body.q,n)
+   body.v=[body.v[0]+away[0]*sign*.8,body.v[1]+Math.abs(away[1])*.4+.7,body.v[2]+away[2]*sign*.8]
+   settle(body,under_)
+   for(const c of body.contacts)c.give=Math.min(c.give,.03)
+   moveBody(state,index,body)
+  }
+  return
+ }
+ const upright=inst.shape==='bole'&&Math.abs(clip.n[1])>700
+ if(upright){
+  const points=samplesOf(state,inst.pieces[over])
+  if(!points.length)return
+  const body=createBody(points)
+  const region=inst.regions.find(r=>clip.off>=r.lo[1]&&clip.off<=r.lo[1]+r.cell[1]*r.dims[1])??inst.regions[0]
+  const radius=region.radius/1000,h=(clip.off-region.axis.a[1])/((region.axis.b[1]-region.axis.a[1])||1)
+  const cx=(region.axis.a[0]+(region.axis.b[0]-region.axis.a[0])*h)/1000,cz=(region.axis.a[2]+(region.axis.b[2]-region.axis.a[2])*h)/1000
+  const edge=[cx+dx*radius*.85,clip.off/1000,cz+dz*radius*.85]
+  settle(body,under_)
+  pivot(body,edge)
+  body.post={x:cx,z:cz,radius:radius*.9,top:edge[1]-.12}
+  body.w=[dz*.22,0,-dx*.22]
+  const arm=[body.x[0]-edge[0],body.x[1]-edge[1],body.x[2]-edge[2]]
+  body.v=[body.w[1]*arm[2]-body.w[2]*arm[1],body.w[2]*arm[0]-body.w[0]*arm[2],body.w[0]*arm[1]-body.w[1]*arm[0]]
+  moveBody(state,over,body)
+  return
+ }
+ const ax=level>.2?n[0]/level:1,az=level>.2?n[2]/level:0
+ for(const [index,sign] of [[under,-1],[over,1]]){
+  if(index===under&&inst.pieces[index].anchored&&inst.shape==='bole')continue
+  const points=samplesOf(state,inst.pieces[index])
+  if(!points.length)continue
+  const body=createBody(points)
+  settle(body,under_)
+  const kick=inst.lying?.4:1.1
+  body.v=[ax*sign*kick,kick,az*sign*kick]
+  body.w=[az*sign*kick,0,-ax*sign*kick]
+  moveBody(state,index,body)
+  body.grip=.3
+ }
+}
+
+function move(state,dt){
+ let moving=false
+ const under_=underOf(state)
+ state.bodies.forEach((body,index)=>{
+  if(!body||body.asleep)return
+  const before=body.hit
+  body.hit=0
+  stepBody(body,dt,under_)
+  if(body.hit>1.6&&before<.5)crashSound(MATERIALS[state.inst.material])
+  state.motions[index]=poseOf(body,state.tree.size)
+  moving=true
+ })
+ if(moving)state.parts=null
+ return moving
+}
+
+function spray(point,back,material,count){
+ const floor=ground(point[0],point[2])
+ for(let i=0;i<count;i++){
+  const r=()=>Math.random()*2-1
+  const speed=.8+Math.random()*2.2
+  const v=[back[0]*speed+r()*1.1,back[1]*speed+.6+Math.random()*1.8,back[2]*speed+r()*1.1]
+  const fall=Math.max(.01,point[1]-floor-.01)
+  const size=(.008+Math.random()*Math.random()*.024)*(material.shape==='lump'?-.8:1.1)
+  chips.push({at:point,v,born:clock,size,land:(v[1]+Math.sqrt(v[1]*v[1]+19.6*fall))/9.8,color:(i%3?material.face:material.bark).map(c=>(c/255)**2.2)})
+ }
+ while(chips.length>CHIPS)chips.shift()
+}
+
+export function aimStrike(origin,direction,energy=STRIKE_ENERGY){
+ const hit=aim(origin,direction,3.4,kind=>!LEAF_KINDS.has(kind))
+ if(!hit)return null
+ const {tree}=hit,part={pose:hit.part?.pose??null}
+ const a=toLocal(tree,origin,part),b=toLocal(tree,[origin[0]+direction[0],origin[1]+direction[1],origin[2]+direction[2]],part)
+ const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],l=Math.hypot(...d)
+ const [x,y,z]=millimetres(tree,hit.local)
+ return matter.encodeStrike(keyOf(tree),{x,y,z,dx:Math.round(d[0]/l*1024),dy:Math.round(d[1]/l*1024),dz:Math.round(d[2]/l*1024),energy,tick:ticks&65535})
+}
+
+export function applyStrike(bytes){
+ const {body,event}=matter.decodeStrike(bytes)
+ const tree=trees.find(t=>keyOf(t)===body)
+ if(!tree)return false
+ const state=entry(tree)
+ if(!state)return false
+ const result=matter.strike(state.inst,event,WIND)
+ if(!result)return false
+ const material=MATERIALS[result.material]
+ state.settle=20
+ state.parts=null
+ const index=result.split?result.split.under:result.index
+ const where=result.point.map(v=>v/scaleOf(tree)),back=result.dir.map(v=>-v/1024)
+ const at=placeLocal(tree,where,{pose:state.motions[index]})
+ const from=placeLocal(tree,[where[0]+back[0],where[1]+back[1],where[2]+back[2]],{pose:state.motions[index]})
+ const away=[from[0]-at[0],from[1]-at[1],from[2]-at[2]],length=Math.hypot(...away)||1
+ spray(at,away.map(v=>v/length),material,result.kind==='chip'?14:22)
+ strikeSound(material)
+ for(const made of result.splits??[])launch(state,made)
+ if(result.split)breakSound(material)
+ applyFalls()
+ return result
+}
+
+export function strikeAt(origin,direction,energy){
+ const bytes=aimStrike(origin,direction,energy)
+ return bytes?applyStrike(bytes):false
+}
+
+export function chop(view){return strikeAt(eyeOf(view),lookOf(view))}
+
+function kindle(state){
+ if(state.inst.fire)return state.inst.fire
+ const {inst,tree}=state,k=scaleOf(tree)
+ inst.fire=matter.createFire(inst,worldOf(state))
+ return inst.fire
+}
+
+function worldOf(state){
+ const {inst,tree}=state,k=scaleOf(tree)
+ return p=>{
+  const index=Math.max(0,inst.pieces.findIndex(piece=>matter.keeps(piece,p)))
+  return placeLocal(tree,[p[0]/k,p[1]/k,p[2]/k],{pose:state.motions[index]})
+ }
+}
+
+export function igniteAt(origin,direction){
+ const hit=aim(origin,direction,9,kind=>kind!==10)
+ if(!hit||!materialAt(hit.tree).flammability)return false
+ const state=entry(hit.tree)
+ if(!state)return false
+ kindle(state)
+ matter.heatCells(state.inst,hit.point.map(v=>Math.round(v*1000)),550,1500)
+ state.settle=20
+ applyFalls()
+ return true
+}
+
+export function ignite(view){return igniteAt(eyeOf(view),lookOf(view))}
+
+let fireClock=0,sources=[],tail=0
+
+function burn(){
+ for(const state of fellState.values())if(state.inst.fire?.warm){
+  if(state.moved){matter.placeFire(state.inst.fire,worldOf(state));state.moved=false}
+  matter.stepFire(state.inst,WIND)
+  state.settle=20
+ }
+ sources=[]
+ for(const state of fellState.values()){const before=sources.length;matter.emitters(state.inst,sources);for(let i=before;i<sources.length;i++)sources[i].state=state}
+ if(!sources.length)return
+ const heard=new Set()
+ for(const other of trees){
+  if(!materialAt(other).flammability)continue
+  const known=fellState.get(keyOf(other))
+  for(const e of sources){
+   if(known===e.state)continue
+   const cx=e.x+WIND.x/1024*.9,cz=e.z+WIND.z/1024*.9
+   if(Math.abs(other.x-cx)>other.reach+1.2||Math.abs(other.z-cz)>other.reach+1.2)continue
+   const state=known??(fellState.size<RECORDS-6?entry(other):null)
+   if(!state)continue
+   kindle(state)
+   matter.radiate(state.inst,[Math.round(cx*1000),Math.round((e.y+.35)*1000),Math.round(cz*1000)],1300,Math.round(13*e.power))
+   heard.add(state)
+  }
+ }
+ if(ticks%5===0)for(const state of fellState.values()){
+  if(!state.inst.fire?.burning)continue
+  const made=matter.support(state.inst,WIND,ticks)
+  if(made){launch(state,made);breakSound(MATERIALS[state.inst.material]);applyFalls()}
+ }
+}
+
+function packGrid(state,n){
+ const region=state.inst.regions[n]
+ if(state.grids[n]===undefined){if(gridsUsed>=GRID_SLOTS)return null;state.grids[n]=gridsUsed++;state.sent[n]=0}
+ const base=GRIDS+state.grids[n]*GRID_SIZE
+ if(state.sent[n]!==region.version){
+  state.sent[n]=region.version
+  const {orig,carve}=region
+  for(let i=0;i<matter.CELLS;i++)words[base*4+i]=(orig[i]+16000)|((carve[i]+16000)<<16)
+  return {base,fresh:true}
+ }
+ return {base,fresh:false}
+}
+
+function damaged(state,region){
+ const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9]
+ if(region.boundsAt!==region.version){
+  const [nx,ny,nz]=region.dims,a=[1e9,1e9,1e9],b=[-1e9,-1e9,-1e9]
+  for(let i=0;i<matter.CELLS;i++)if(region.carve[i]>0){const c=[i%nx,Math.floor(i/nx)%ny,Math.floor(i/(nx*ny))];for(let k=0;k<3;k++){a[k]=Math.min(a[k],c[k]);b[k]=Math.max(b[k],c[k])}}
+  region.boundsAt=region.version;region.carvedLo=a;region.carvedHi=b
+ }
+ for(let k=0;k<3;k++){lo[k]=region.lo[k]+(region.carvedLo[k]-1)*region.cell[k];hi[k]=region.lo[k]+(region.carvedHi[k]+2)*region.cell[k]}
+ const end=k=>region.lo[k]+region.cell[k]*region.dims[k]
+ for(const piece of state.inst.pieces)for(const c of piece.clips){
+  if(Math.abs(c.n[1])>1000){
+   lo[1]=Math.min(lo[1],c.off-c.amp*2.6-8);hi[1]=Math.max(hi[1],c.off+c.amp*2.6+8);lo[0]=region.lo[0];lo[2]=region.lo[2];hi[0]=end(0);hi[2]=end(2)
+  }else for(let k=0;k<3;k++){lo[k]=region.lo[k];hi[k]=end(k)}
+ }
+ const inside=(v,k)=>clamp(v,region.lo[k],end(k)),low=lo.map(inside),high=hi.map(inside)
+ for(const k of [0,2]){const a=matter.slid(region,low[1],k/2),b=matter.slid(region,high[1],k/2);low[k]+=Math.min(a,b);high[k]+=Math.max(a,b)}
+ return [low,high]
+}
+
+const colour=c=>[c[0]/255,c[1]/255,c[2]/255]
+
+function packRecord(state,uploads){
+ const {inst,tree,record}=state,at=(RECS+record*REC)*4,m=MATERIALS[inst.material],k=scaleOf(tree)
+ const set=(n,values)=>fellData.set(values,at+n*4)
+ fellData.fill(0,at,at+REC*4)
+ let regions=0
+ inst.regions.forEach((region,n)=>{
+  const grid=packGrid(state,n)
+  if(!grid)return
+  if(grid.fresh)uploads.push([grid.base*4,matter.CELLS])
+  const [lo,hi]=damaged(state,region),r=5+7*regions++
+  set(r,[...region.lo,k/1000]);set(r+1,[...region.cell,grid.base]);set(r+2,[...region.dims,0])
+  set(r+3,[region.axis.a[0],region.axis.a[2],region.axis.b[0],region.axis.b[2]]);set(r+4,[region.axis.a[1],region.axis.b[1],region.shear[0]/4096,region.shear[1]/4096])
+  set(r+5,[...lo,0]);set(r+6,[...hi,0])
+ })
+ set(0,[regions,inst.pieces.length,inst.material,inst.fire?record+1:0])
+ set(22,[inst.lying,...inst.middle])
+ set(1,[...colour(m.face),m.ring]);set(2,[...colour(m.late),m.rays]);set(3,[...colour(m.bark),m.bundle])
+ set(4,[m.grain,m.brittle,m.fibrous,inst.regions[0]?.radius??0])
+ if(inst.fire){
+  const {y0,dy,axis:[ax,az],reach}=inst.fire
+  set(19,[ax[0],az[0],y0,dy]);set(20,[ax[1],az[1],reach[0],reach[1]]);set(21,[ax[2],az[2],0,0])
+  if(state.fireSent!==inst.fire.version){
+   state.fireSent=inst.fire.version
+   const base=(CHARS+256*record)*4
+   const {char,heat,fuel}=inst.fire,[nx,ny]=matter.FIRE,around=[1,-1,nx*ny,-nx*ny,nx*ny+1,nx*ny-1,1-nx*ny,-1-nx*ny]
+   for(let i=0;i<matter.FIRE_CELLS;i++){
+    let c=char[i],h=heat[i]
+    if(!fuel[i]&&!c)for(const d of around){const n=i+d;if(n>=0&&n<matter.FIRE_CELLS){if(char[n]>c)c=char[n];if(heat[n]>h)h=heat[n]}}
+    fellData[base+i]=c+256*h
+   }
+   uploads.push([base,matter.FIRE_CELLS])
+  }
+ }
+ inst.pieces.forEach((piece,i)=>{
+  const q=state.motions[i]??STILL,p=24+9*i
+  set(p,[q.px,q.py,q.pz,0]);set(p+1,q.q);set(p+2,[q.tx,q.ty,q.tz,piece.clips.length])
+  piece.clips.forEach((c,n)=>{set(p+3+2*n,[c.n[0]/1024,c.n[1]/1024,c.n[2]/1024,c.off]);set(p+4+2*n,[c.sgn,c.amp,c.kind,c.seed])})
+ })
+}
+
+const air={lo:[0,0,0],cell:.1,was:null,on:false}
+
+function packAir(eye){
+ if(!sources.length){fellData.fill(0,4,8);fellData.set([...air.lo,tail>0?1:0],8);fellData.set([...air.lo,air.cell],4);return}
+ let near=sources[0],best=1e18
+ for(const e of sources){const d=(e.x-eye[0])**2+(e.z-eye[2])**2;if(d<best){best=d;near=e}}
+ const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9]
+ for(const e of sources){
+  if(Math.hypot(e.x-near.x,e.z-near.z)>4.5)continue
+  const p=[e.x,e.y,e.z]
+  for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]-e.radius);hi[k]=Math.max(hi[k],p[k]+e.radius)}
+ }
+ const gust=WIND.speed/1024
+ const from=[lo[0]-.5,lo[1]-.3,lo[2]-.5],to=[hi[0]+.5+WIND.x/1024*gust*2.2,hi[1]+4.2,hi[2]+.5+WIND.z/1024*gust*2.2]
+ const fits=air.on&&[0,1,2].every(k=>air.lo[k]<=lo[k]-.2&&air.lo[k]+AIR[k]*air.cell>=to[k]-.3)
+ const want=Math.max(.045,...[0,1,2].map(k=>(to[k]-from[k])/AIR[k]))
+ let prior=air.on?[...air.lo]:[1e6,1e6,1e6]
+ if(!fits||want<air.cell*.6){
+  const cell=Math.pow(1.2,Math.ceil(Math.log(want)/Math.log(1.2)))
+  if(Math.abs(cell-air.cell)>1e-4)prior=[1e6,1e6,1e6]
+  air.cell=cell
+  air.lo=from.map(v=>Math.floor(v/cell)*cell)
+  air.on=true
+ }
+ fellData.set([...air.lo,air.cell],4)
+ fellData.set([...prior,1],8)
+}
+
+function pack(view,dt){
+ const uploads=[]
+ const slots=4*4
+ fellData.fill(0,slots,RECS*4)
  let dynamic=false
  for(const tree of trees){
   const state=fellState.get(keyOf(tree))
-  if(!state||!(state.cut||state.burn>0||state.lit))continue
+  if(!state||!(state.inst.regions.length||state.inst.fire))continue
+  state.tree=tree
   if(state.slot!==tree.j){state.slot=tree.j;state.settle=20}
-  const at=(1+tree.j*STRIDE)*4,cut=state.cut
-  if(cut){
-   const f=tree.fall
-   fellData.set([tree.x,tree.z,f.h,f.angle,f.dx,f.dz,cut.strikes/3,f.slip,cut.cap.x,cut.cap.z,cut.cap.r,f.drop],at)
-  }else fellData.set([tree.x,tree.z,1e3,0,1,0,0,0,0,0,0,0],at)
-  const glow=state.lit?smooth(0,.1,state.burn):0
-  fellData.set([state.burn,state.igniteY,glow,1+(cut?2:0)+(state.settle>0?4:0)],at+12)
+  const flags=1+(state.inst.pieces.length>1?2:0)+(state.settle>0?4:0)+(state.inst.fire?.burning?8:0)+(state.inst.regions.length?16:0)+(state.inst.fire?.charred?32:0)
+  fellData.set([tree.x,tree.z,state.record+1,flags],(4+tree.j)*4)
   if(state.settle>0){state.settle--;dynamic=true}
+  packRecord(state,uploads)
  }
- const eye=eyeOf(view),flames=[]
- for(const [tree,state,power] of burning){
-  if(power<=.01)continue
-  const spread=smooth(0,.45,state.burn)
-  flamePoints(tree).forEach((p,k)=>{
-   const reachY=state.igniteY+.15+spread*heightOf(tree)*1.3
-   if(Math.abs(p[1]-state.igniteY)>reachY-state.igniteY+.1)return
-   const world=placeLocal(tree,p,Boolean(state.cut&&p[1]>=state.cut.h))
-   const radius=clamp(tree.size*.17,.12,.75)*(.4+.6*power)
-   flames.push([world[0],world[1]-radius*1.1,world[2],radius,radius*(3.4+1.4*power),power,state.seed??=Math.random()*40+k*7.3,smooth(.05,.3,state.burn)])
-  })
+ const eye=eyeOf(view)
+ packAir(eye)
+ const sorted=sources.length>EMITTERS?[...sources].sort((a,b)=>b.power-a.power).slice(0,EMITTERS):sources
+ sorted.forEach((e,n)=>fellData.set([e.x,e.y,e.z,e.radius,e.power,e.leaf,0,0],(EMIT+2*n)*4))
+ const lights=[]
+ for(const e of sorted){
+  let light=lights.find(l=>Math.hypot(l.x-e.x,l.y-e.y,l.z-e.z)<1.4)
+  if(!light&&lights.length<10)lights.push(light={x:e.x,y:e.y,z:e.z,power:0})
+  if(light)light.power=Math.min(1.6,light.power+e.power*.35)
  }
- const far=f=>(f[0]-eye[0])**2+(f[1]-eye[1])**2+(f[2]-eye[2])**2
- flames.sort((a,b)=>far(a)-far(b))
- flames.length=Math.min(FLAMES,flames.length)
- flames.forEach((f,k)=>fellData.set(f,(FLAME_AT+2*k)*4))
+ lights.forEach((l,n)=>fellData.set([l.x,l.y,l.z,l.power],(LIGHTS+n)*4))
+ while(chips.length&&clock-chips[0].born>7)chips.shift()
+ chips.forEach((c,n)=>fellData.set([...c.at,c.born%600,...c.v,c.size,...c.color,c.land],(CHIP+3*n)*4))
  let sum=''
  for(const state of fellState.values())if(state.settle>0)sum+=state.key+':'+Math.floor(clock*15)+';'
  const now=sum+trees.length+':'+[...fellState.values()].map(s=>s.slot).join()
  if(now!==last){last=now;version=version%1e6+1}
- fellData[0]=version;fellData[1]=flames.length;fellData[2]=clock%600
- return dynamic||flames.length>0
+ fellData.set([version,sorted.length,clock%600,chips.length],0)
+ fellData.set([WIND.x/1024*WIND.speed/1024*1.6,WIND.z/1024*WIND.speed/1024*1.6,lights.length,0],12)
+ gpu.writeBuffer(fellData,0,(CHARS)*4)
+ gpu.writeBuffer(fellData,LIGHTS*4,40)
+ for(const [offset,length] of uploads)gpu.writeBuffer(fellData,offset,length)
+ return dynamic||sources.length>0||chips.length>0||tail>0
 }
 
-function applyFalls(){for(const tree of trees){const state=fellState.get(keyOf(tree));tree.fall=state?.cut?fallOf(state.cut):null}}
+let last='',pending=false,since=99
+export function fellActive(){return trees.some(tree=>{const state=fellState.get(keyOf(tree));return Boolean(state&&(state.inst.regions.length||state.inst.fire))})}
+export function fellFrame(flags){
+ if(!fellState.size)return
+ if(fellData[0]>0&&fellActive())flags.add('felled')
+ if(air.on)flags.add('air')
+}
 
 export function refresh(read){
  if(pending)return
@@ -336,15 +455,20 @@ let uploaded=false
 export function tickFell(dt,{read,chopNow,igniteNow,view}){
  if(++since>8){since=0;refresh(read)}
  if(!trees.length)return false
- const burning=simulate(dt)
+ clock+=dt;ticks++
  if(chopNow)chop(view)
  if(igniteNow)ignite(view)
  if(!fellState.size)return false
+ for(const state of fellState.values())if(move(state,dt)){state.settle=20;state.moved=true}
+ fireClock=Math.min(fireClock+dt,FIRE_STEP*3)
+ while(fireClock>=FIRE_STEP){fireClock-=FIRE_STEP;burn()}
+ if(sources.length)tail=SMOKE_TAIL;else{tail=Math.max(0,tail-dt);if(!tail)air.on=false}
  applyFalls()
- const had=fellData[1]>0,live=pack(burning,view,dt)
- gpu.writeBuffer(fellData)
- const flames=fellData[1]>0
- const wanted=flames||had||uploaded
- uploaded=had&&!flames
+ crackleSound(Math.min(1,sources.length/14))
+ const had=fellData[0]>0&&uploaded,live=pack(view,dt)
+ const wanted=live||had
+ uploaded=live
  return wanted
 }
+
+export const fellHash=()=>matter.stateHash([...fellState.values()].map(s=>s.inst))
