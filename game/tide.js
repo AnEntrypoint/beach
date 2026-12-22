@@ -1,5 +1,8 @@
 import './swash.js'
 import './ripples.js'
+export const variants={
+shareLiveGW:{needs:'subgroups',shader:'fn shareLiveGW(bit:u32){let merged=subgroupOr(bit);if subgroupElect()&&merged!=0u{atomicOr(&carryLiveGW,merged);}}'},
+shareChangeGW:{needs:'subgroups',shader:'fn shareChangeGW(slot:u32,bit:u32){let merged=subgroupOr(vec2u(select(0u,bit,slot==0u),select(0u,bit,slot==1u)));if subgroupElect(){if merged.x!=0u{atomicOr(&firstChangeGW[0],merged.x);}if merged.y!=0u{atomicOr(&firstChangeGW[1],merged.y);}}}'}}
 export const shader=`
 var<storage,read> controls:array<vec4f>;
 var<storage,read> handLiveGW:array<vec4f>;
@@ -32,6 +35,10 @@ fn matchClockGW(old:vec4f,i:u32,dt:f32)->vec4f{
 var<storage,read> shore:array<vec4f>;
 
 fn tierGW()->u32{return u32(controls[11].x);}
+fn restTickGW()->bool{return tierGW()>0u&&controls[10].w==0.;}
+fn crestFloorGW()->f32{return array<f32,3>(.0001,.045,.11)[min(tierGW(),2u)];}
+fn sprayFloorGW()->f32{return array<f32,3>(.000018,.00006,.00016)[min(tierGW(),2u)];}
+var<storage,read_write> keepGW:array<f32>;
 fn gridB()->vec2f{let eye=controls[2].xy;let y=eye.y-clamp(eye.y+1.5,0.,8.);
  return round(vec2f(eye.x,y)*6.)/6.;}
 
@@ -55,6 +62,7 @@ fn currentTrailGW(j:vec2i,shift:vec2i)->f32{let k=lastIndexGW(idx(j),shift);if k
 var<storage,read> filmPush:array<vec4f>;
 var<workgroup> carryPatchGW:array<vec4f,100>;
 var<workgroup> carryLiveGW:atomic<u32>;
+fn shareLiveGW(bit:u32){if bit!=0u{atomicOr(&carryLiveGW,bit);}}
 @compute @workgroup_size(64) fn scrollfizz(@builtin(global_invocation_id) gid:vec3u){
  let tile=gid.x/64u;let lane=gid.x%64u;let origin=vec2i(i32(tile%48u),i32(tile/48u))*8;
  let local=vec2i(i32(lane%8u),i32(lane/8u));let i=idx(origin+local);
@@ -62,13 +70,16 @@ var<workgroup> carryLiveGW:atomic<u32>;
  let present=all(oldSite>=vec2i(0))&&all(oldSite<vec2i(384));let source=select(idx(oldSite),i,all(shift==vec2i(0)));
  var f=vec4f(0.);if present{f=readAirGW(i);}
 
- if f.y>.00005{atomicOr(&carryLiveGW,1u<<(lane>>1u));}
+ let rested=restTickGW();
+ shareLiveGW(select(0u,1u<<(lane>>1u),f.y>.00005&&!rested));
  workgroupBarrier();
  let sparseGW=countOneBits(atomicLoad(&carryLiveGW))<6u;
  if controls[10].x!=0.&&lane==0u{let pairs=atomicLoad(&carryLiveGW);dryBlocksGW[6912u+tile]=select(2u,select(1u,0u,pairs==0u),sparseGW);}
- if !sparseGW{for(var n=lane;n<100u;n+=64u){let c=origin+vec2i(i32(n%10u),i32(n/10u))-1;carryPatchGW[n]=oldPatchGW(idx(c),shift);}}
+ if !sparseGW&&!rested{for(var n=lane;n<100u;n+=64u){let c=origin+vec2i(i32(n%10u),i32(n/10u))-1;carryPatchGW[n]=oldPatchGW(idx(c),shift);}}
  workgroupBarrier();
- var keepB=1.;if f.y>.00005{keepB=sampleKeepGW(i,local.x+local.y*10+11,shift,sparseGW);}alignedfizz[294912u+i]=vec4f(keepB,0.,0.,shore[source].y);}
+ var keepB=1.;var held=-1.;if f.y>.00005{if rested{held=keepGW[sandSlotGW(i)];}if held<0.{held=sampleKeepGW(i,local.x+local.y*10+11,shift,sparseGW);}keepB=held;}
+ if !rested&&tierGW()>0u{keepGW[sandSlotGW(i)]=held;}
+ alignedfizz[294912u+i]=vec4f(keepB,0.,0.,shore[source].y);}
 fn breakerOldGW(i:u32)->f32{let k=lastIndexGW(i,vec2i(round((gridB()-shore[147458u].xy)*12.)));if k>=147456u{return 0.;}return breakerMix[k].x;}
 fn breakerTapGW(j:vec2i,delta:vec2i)->f32{let k=lastIndexGW(idx(j),delta);if k>=147456u{return 0.;}return breakerMix_previous[k].x;}
 
@@ -275,7 +286,7 @@ fn feedB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls
  let j=jetBase(i);let h=jetTop(i);let p=headWet[i];
  let tick=min(.0372,dt);let margin=min(min(j.x,383-j.x),min(j.y-36,251-j.y));
  let wet=shore[idx(j)].y;
- if wet<.12||p.w<.0001||margin<1{return vec4f(0.);}
+ if wet<.12||p.w<crestFloorGW()||margin<1{return vec4f(0.);}
  let dx=vec2i(4,0);let dz=dx.yx;
  let acrossL=current[idx(j-dx)].xy;let acrossR=current[idx(j+dx)].xy;
  let up=current[idx(j-dz)].xy;let down=current[idx(j+dz)].xy;
@@ -460,7 +471,7 @@ fn flyB(reachMask:u32,i:u32,dt:f32)->vec4f{
  }
  q+=injection*inc;
  moment.z+=(launch-f32(dst.z))*injection.x*inc;
- if jetLevel(dst.z)+.08<=level||q.x<.000018{q.x=-q.x;centroidNowB[i]=vec4f(0.);}
+ if jetLevel(dst.z)+.08<=level||q.x<sprayFloorGW(){q.x=-q.x;centroidNowB[i]=vec4f(0.);}
  else{centroidNowB[i]=vec4f(clamp(moment/q.x,vec3f(-.46),vec3f(.46)),1.);}
  return q;}
 
@@ -510,12 +521,13 @@ fn joinPathsB(a:vec4f,b:vec4f,c:vec4f,d:vec4f,e:vec4f,below:vec4f,above:vec4f)->
 
 var<storage,read_write> pathChangeGW:array<u32>;
 var<workgroup> firstChangeGW:array<atomic<u32>,2>;
+fn shareChangeGW(slot:u32,bit:u32){if bit!=0u{atomicOr(&firstChangeGW[slot],bit);}}
 @compute @workgroup_size(64) fn linkAGW(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;let slot=(i>>5u)&1u;
  let old=centroidPastB[i];var next=vec4f(0.);
  if (liveColsGW[(20736u+i%20736u)*2u]&(15u<<(4u*(i/20736u))))!=0u{next=linkFromFGW(i,old);}
  centroidPastB[pathOtherGW+i]=next;
- if any(old!=next){atomicOr(&firstChangeGW[slot],1u<<(i&31u));}
+ shareChangeGW(slot,select(0u,1u<<(i&31u),any(old!=next)));
  workgroupBarrier();
  if (i&63u)<2u{let j=i&1u;pathChangeGW[(i>>5u)+j]=atomicLoad(&firstChangeGW[j]);}}
 
@@ -775,16 +787,24 @@ fn safeDryGW(j:vec2i,p:vec2f)->bool{if p.y< -10.75{return false;}let code=dryBlo
 var<workgroup> waveBlockGW:array<vec4f,180>;
 var<workgroup> bedBlockGW:array<f32,180>;
 var<workgroup> waveEdgeGW:array<vec4f,256>;
+fn windowedGW()->bool{return controls[11].w>0.;}
+fn parkedGW(j:vec2i)->bool{return windowedGW()&&(any(j<vec2i(64))||any(j>=vec2i(320)));}
+fn parkWaveGW(i:u32,p:vec2f,stage:u32){
+ if stage==0u{alignedfizz[294912u+i]=vec4f(shelfB(p,priorBedGW(i).x).xyz,0.);}
+ else if (stage&1u)==0u{alignedfizz[294912u+i]=swell7[i];}
+ else if stage==1u{swell7[i]=drawnSeaGW[i];}
+ else{swell7[i]=alignedfizz[294912u+i];}}
 fn tileWaveGW(id:u32,stage:u32){let tile=id/128u;let thread=id%128u;let origin=vec2i(i32(i32(2u*(tile%24u))),i32(tile/24u))*8;
  let even=(stage&1u)==0u;
 
  let y0=(f32(origin.y)+.5)/12.-16.+gridB().y;
  let idle=dryBlocksGW[6912u+tile*2u]==1u&&dryBlocksGW[6913u+tile*2u]==1u&&y0>=select(-10.75,12.,stage==7u);
- if !idle{for(var n=thread;n<180u;n+=128u){let i=idx(origin+vec2i(i32(n%18u),i32(n/18u))-1);if even{waveBlockGW[n]=swell7[i];}else if stage==1u{waveBlockGW[n]=drawnSeaGW[i];}else{waveBlockGW[n]=alignedfizz[294912u+i];}bedBlockGW[n]=priorBedGW(i).x;}}
+ let parked=parkedGW(origin);
+ if !idle&&!parked{for(var n=thread;n<180u;n+=128u){let i=idx(origin+vec2i(i32(n%18u),i32(n/18u))-1);if even{waveBlockGW[n]=swell7[i];}else if stage==1u{waveBlockGW[n]=drawnSeaGW[i];}else{waveBlockGW[n]=alignedfizz[294912u+i];}bedBlockGW[n]=priorBedGW(i).x;}}
  workgroupBarrier();let local=vec2i(i32(thread%16u),i32(thread/16u));let j=origin+local;let i=idx(j);let p=(vec2f(j)+.5)/12.-16.+gridB();let ix=local.x+18*local.y+19;
  let dx=vec2i(1,0);let dz=vec2i(0,1);
  var speed=vec2f(0.);
- if !idle{let centre=waveBlockGW[ix];let level=bedBlockGW[ix];speed=centre.yz/max(.0001,centre.x);for(var k=0u;k<2u;k++){
+ if !idle&&!parked{let centre=waveBlockGW[ix];let level=bedBlockGW[ix];speed=centre.yz/max(.0001,centre.x);for(var k=0u;k<2u;k++){
  let dir=select(dx,dz,k==1u);
  let adjacent=ix+dir.x+18*dir.y;
  let other=waveBlockGW[adjacent];let delta=bedBlockGW[adjacent]-level;
@@ -794,6 +814,7 @@ fn tileWaveGW(id:u32,stage:u32){let tile=id/128u;let thread=id%128u;let origin=v
  if j.y!=0&&j[k]==383{edge=faceSW(centre,vec4f(centre.x,reflect(centre.yz,vec2f(dir)),centre.w),level,level,vec2f(dir),speed);}
  waveEdgeGW[thread*2u+k]=edge;}}
  workgroupBarrier();
+ if parked{parkWaveGW(i,p,stage);return;}
  if idle||((stage!=7u||p.y>=12.)&&safeDryGW(j,p)){if even{alignedfizz[294912u+i]=vec4f(0.);}else{swell7[i]=vec4f(0.);}return;}
  let a=waveBlockGW[ix];let z=bedBlockGW[ix];var balance=waveEdgeGW[thread*2u]+waveEdgeGW[thread*2u+1u];
  for(var k=0u;k<2u;k++){let dir=select(dx,dz,k==1u);let n=ix-dir.x-18*dir.y;let b=waveBlockGW[n];let w=bedBlockGW[n];
@@ -801,8 +822,10 @@ fn tileWaveGW(id:u32,stage:u32){let tile=id/128u;let thread=id%128u;let origin=v
  else if (local[k]&7)==0||min(a.x,b.x)<=abs(z-w){var src=b;if j.y!=0&&j[k]==0{src=vec4f(b.x,reflect(b.yz,vec2f(dir)),b.w);}balance+=faceSW(a,src,z,w,-vec2f(dir),speed);}
  else{let edge=waveEdgeGW[(thread-select(1u,16u,k==1u))*2u+k];let da=a.x-max(0.,w-z);let db=b.x-max(0.,z-w);
  balance+=-edge+vec4f(0.,vec2f(dir)*4.905*(da*da-db*db),0.);}}
- let dt=controls[7].z;let tick=min(.00465,dt/8.);var next=evolveSW(a,balance,z,p,tick,controls[1].x-f32(7u-stage)*tick);
- if stage==7u&&p.y<12.{let edge=abs(p-gridB());let rim=smoothstep(11.8,15.8,max(edge.x,edge.y));if rim>0.{let far=shelfB(p,z);let w=1.-exp(-min(dt,.0372)*rim*10.);next=vec4f(mix(next.xyz,far.xyz,w),next.w);}}
+ let low=tierGW()==2u;let dt=controls[7].z;let tick=select(min(.00465,dt/8.),min(.005,dt/6.),low);
+ var behind=7u-stage;if low&&stage<4u{behind-=2u;}
+ var next=evolveSW(a,balance,z,p,tick,controls[1].x-f32(behind)*tick);
+ if stage==7u&&p.y<12.{let edge=abs(p-gridB());var rim=smoothstep(11.8,15.8,max(edge.x,edge.y));if windowedGW(){rim=smoothstep(7.6,10.6,max(edge.x,edge.y));}if rim>0.{let far=shelfB(p,z);let w=1.-exp(-min(dt,.0372)*rim*10.);next=vec4f(mix(next.xyz,far.xyz,w),next.w);}}
  if even{alignedfizz[294912u+i]=next;}else{swell7[i]=next;}}
 @compute @workgroup_size(128) fn waveTile0(@builtin(global_invocation_id) gid:vec3u){tileWaveGW(gid.x,0u);}
 @compute @workgroup_size(128) fn waveTile1(@builtin(global_invocation_id) gid:vec3u){tileWaveGW(gid.x,1u);}

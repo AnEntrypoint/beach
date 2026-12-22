@@ -1,3 +1,4 @@
+import {unpackPlants} from '../runtime/basis.js'
 import {wrack} from './wrack.js'
 
 import {palmTree} from './palmTree.js'
@@ -68,13 +69,10 @@ variantChanges(palmTree,thicket,strandPlant,wrack)
 export const groveStatsGW={start:Date.now(),received:0,staged:0,bytes:0}
 function publishGrove(){if(ready&&loaded)gpu.writeBuffer(shoreTrees,0,nextFree*4)}
 on('gpu',()=>{ready=true;publishGrove()})
-files.bytes('cdn/value.4efabd2c573b6fe54daed88c02d52da1e9ecf7202c64c9cf4823ed81ecfa6376.glb').then(bytes=>{
+files.bytes('cdn/value.04c1f592b03fcf3a7f9a3662aae70c810810c83c26ad81f2be9429ea5a342dd4.bin').then(async bytes=>{
  groveStatsGW.received=Date.now();groveStatsGW.bytes=bytes?.byteLength||0
- if(!bytes||bytes.byteLength<8898800)throw Error('no shore model')
- const view=ArrayBuffer.isView(bytes)?bytes:new Uint8Array(bytes)
- const offset=view.byteOffset, start=28+offset+new DataView(view.buffer,offset).getUint32(12,true)
- const words=new Float32Array(view.buffer,start,2224700)
- if(words[0]!==28||words[106]!==556175)throw Error('bad shore model')
+ const words=await unpackPlants(bytes)
+ if(words.length!==2224700||words[0]!==28||words[106]!==556175)throw Error('bad shore model')
  shoreTrees.set(words);nextFree=556175;version=1
  for(let k=0;k<27;k++)limits[k]=words[k*4+2]
  loaded=true;publishGrove();groveStatsGW.staged=Date.now()

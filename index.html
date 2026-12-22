@@ -17,19 +17,21 @@ button { margin: 0; padding: 0; cursor: pointer; touch-action: none; }
 #stats { position: fixed; left: 8px; top: 8px; margin: 0; padding: 6px 10px; background: #0009; color: #ffedc2; font: 12px/1.4 ui-monospace, monospace; pointer-events: none; }
 #stats[hidden] { display: none; }
 </style>
-<script type="importmap">{ "imports": { "lib/sound/core": "./runtime/sound.js" } }</script>
 <link rel="modulepreload" href="./runtime/gpu.js">
 <link rel="modulepreload" href="./runtime/present.js">
 <link rel="modulepreload" href="./runtime/clock.js">
 <link rel="modulepreload" href="./runtime/options.js">
 <link rel="modulepreload" href="./runtime/api.js">
 <link rel="modulepreload" href="./runtime/link.js">
+<link rel="modulepreload" href="./runtime/remote.js">
+<link rel="modulepreload" href="./runtime/renderer.js">
 <link rel="modulepreload" href="./runtime/timer.js">
 <link rel="modulepreload" href="./runtime/input.js">
 <link rel="modulepreload" href="./runtime/settings.js">
 <link rel="modulepreload" href="./runtime/scale.js">
 <link rel="modulepreload" href="./runtime/stats.js">
 <link rel="modulepreload" href="./runtime/sound.js">
+<link rel="modulepreload" href="./runtime/basis.js">
 <link rel="modulepreload" href="./game/navigatorB.js">
 <link rel="modulepreload" href="./game/front.js">
 <link rel="modulepreload" href="./game/toolsB.js">

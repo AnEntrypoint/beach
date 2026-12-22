@@ -1,6 +1,6 @@
 import {shoreTrees} from './groveData.js'
-export const buffers={woodPoseGW:()=>2981*16,treeBoxGW:()=>584*16,treeMasksGW:()=>4240*16,botanical:shoreTrees,rootStock:new Float32Array(146*12+32*24*16+146*4+1536*4+146*4)}
-export const textures={rockFaceGW:{source:'cdn/value.ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d.jpg'},rockReliefGW:{source:'cdn/value.c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0.jpg',format:'rgba8unorm'},leafSurfaceGW:{source:'cdn/value.3b7644b3b81fecb7b968f444fe1094c6ed8b6c135b9c605ce5aeb4985f0dce8c.webp'},palmBark:{source:'cdn/value.1ade3320d92f727e70b421721305e403cf0730440eae480aee2d336ddd44923e.jpg'},groveView:{format:'rgba16float',size:1}}
+export const buffers={woodPoseGW:()=>2981*16,treeBoxGW:()=>584*16,treeMasksGW:()=>4240*16,botanical:shoreTrees,rootStock:new Float32Array(146*12+32*24*16+146*4+1536*4+146*4+32*24*4),groveKeepGW:(stride,{tier,small})=>(16+3*(tier===0?0:small?1280*720:1920*1200))*4}
+export const textures={rockFaceGW:{source:'cdn/value.ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d.jpg',small:'cdn/value.5b44ccecb78c8ce629d8ca96e16cf243ca8923ae586ff8c145b0392adae49d6c.webp',compressed:{source:'cdn/value.791df9d387085a5ec73664457bb2b0c9491b4bd6709800a0c7db47109cd009d5.ktx2',small:'cdn/value.b5cf54258b57806247351e217a2c0703ef46c1085ca70f23416b75fa2632e004.ktx2'},later:[59,37,21,255]},rockReliefGW:{source:'cdn/value.c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0.jpg',format:'rgba8unorm',small:'cdn/value.aba1c8934dcc90878f3da782693b50cecc216e0197c3334921ce511d746d00d1.webp',compressed:{source:'cdn/value.13dbc2465930996f737c577a4a2bfadbc2d3ea97dcf9e47be668b4771565267c.ktx2',small:'cdn/value.e687be7031773847ede6205a787236d6cd7228b00491e4519b5ab4b28765c322.ktx2'},later:[128,128,255,255]},leafSurfaceGW:{source:'cdn/value.3b7644b3b81fecb7b968f444fe1094c6ed8b6c135b9c605ce5aeb4985f0dce8c.webp',small:'cdn/value.294acfeb04d32b1489d3d661f6677a8a23d43eda6f3529247b4fde49d2fefb4d.webp',compressed:{source:'cdn/value.0996d0641883872f1cf7d25f97d7d524ce2c0f0b9d6242d63b63b1038b87ceb3.ktx2',small:'cdn/value.6b2a972f5730d22217d471eca0ed71907c5b1ac8fdbadd667a5e497be3b71f5f.ktx2'},later:[22,45,5,112]},palmBark:{source:'cdn/value.1ade3320d92f727e70b421721305e403cf0730440eae480aee2d336ddd44923e.jpg',small:'cdn/value.0b189cbdc33a1f3d79b6921a00cf477a58cd5e975d50b69a824c2bb862adef2e.webp',compressed:{source:'cdn/value.5d07b42aef33730aab4b3594503bc6bfe53e1f4ca5ad851ec4d01c1f04a84b88.ktx2',small:'cdn/value.605c2698596536899ec356464ad608575aafe42a0ecaeae07e63afdfdfa4861f.ktx2'},later:[73,50,29,255]},groveView:{format:'rgba16float',size:1}}
 export const shader=`
 var<storage,read> botanical:array<vec4f>;
 var<storage,read> rootStock:array<vec4f>;
@@ -126,13 +126,28 @@ fn trimGroveGW(i:u32)->vec4f{
     if all(rect.xy<=high)&&all(rect.zw>=low){keepBranch=true;break;}}
    if !keepBranch{masks[lane]&=~(1u<<pos);}}}
  return vec4f(masks);}
+fn windSecondsGW()->f32{let seconds=controls[1].x;let tier=tierGW();if tier==0u{return seconds;}
+ let rate=select(20.,10.,tier==2u);return floor(seconds*rate)/rate;}
 fn windPoseGW(j:u32)->vec4f{let xz=groveSeed(j).xy;let seed=diceLL(xz+17.);let angle=select(6.28*seed,1.72*(seed-.5),j<12u);
 
  if j>=134u{return vec4f(cos(angle),sin(angle),0.,0.);}
- let seconds=controls[1].x;let phase=seconds*1.6-.35*xz.x-.2*xz.y;
+ let phase=windSecondsGW()*1.6-.35*xz.x-.2*xz.y;
  let bend=select(select(.028,.11,j>=46u&&j<94u),.005,j<12u);
  return vec4f(cos(angle),sin(angle),bend*(.7*sin(phase)+.39*sin(phase*1.77+seed)),bend*.48*cos(.76*phase));}
+fn tileRectGW(tile:u32)->vec4f{
+ let dims=vec2f(controls[0].w,1.)*1.04;let halfTile=.5/vec2f(32.,24.);let extent=halfTile*dims+.0001;
+ let center=((vec2f(f32(tile%32u),f32(tile/32u))+.5)*2.*halfTile-.5)*dims;
+ let low=center-extent;let high=center+extent;
+ var bound=vec4f(1e7,1e7,-1e7,-1e7);
+ for(var side=0u;side<2u;side++){let masks=vec4u(treeMasksGW[1536u+tile*2u+side]);
+  for(var lane=0u;lane<4u;lane++){var bits=masks[lane];while bits!=0u{
+   let j=side*76u+lane*19u+firstTrailingBit(bits);bits&=bits-1u;
+   for(var child=0u;child<4u;child++){
+    let rect=treeMasksGW[3076u+8u*j+child];
+    if all(rect.xy<=high)&&all(rect.zw>=low){bound=vec4f(min(bound.xy,max(rect.xy,low)),max(bound.zw,min(rect.zw,high)));}}}}}
+ return bound;}
 fn plantRoots(old:vec4f,id:u32,dt:f32)->vec4f{
+ if id>=5338u{return tileRectGW(id-5338u);}
  if id>=5192u{return treeBoxGW[id-5192u];}
  if id>=3656u{
   let tile=id-3656u;let eye=eyeB();let frame=groveFrame();var depth=array<f32,8>(1e5,1e5,1e5,1e5,1e5,1e5,1e5,1e5);
@@ -199,6 +214,8 @@ fn groveRay(e:vec3f,r:vec3f,isLight:bool,tile:u32,subset:u32)->PalmTrace{
  var o=vec3f(0.);var d=vec3f(0.);var inv=vec3f(0.);
 
  var finishedGW=false;
+ let tierNow=tierGW();var lodGW=0.;
+ if tierNow>0u{lodGW=select(select(1.25,3.,tierNow==2u)*1.04/controls[1].w,select(1.,2.,tierNow==2u)*.078,isLight);}
  for(var groupLeafGW=0u;groupLeafGW<44u&&!finishedGW;groupLeafGW++){
  for(var stepLeaf=0;stepLeaf<64;stepLeaf++){
  if groupLeafGW==43u&&stepLeaf>=48{break;}
@@ -235,6 +252,17 @@ fn groveRay(e:vec3f,r:vec3f,isLight:bool,tile:u32,subset:u32)->PalmTrace{
  let a=(low.xyz-o)*inv;let b=(high.xyz-o)*inv;
  let nearB=min(a,b);let farB=max(a,b);
  if max(max(nearB.x,nearB.y),max(nearB.z,.025/size))>min(min(farB.x,farB.y),min(farB.z,hit.t/size)){i=u32(low.w);continue;}
+ if lodGW>0.{
+  let diag=high.xyz-low.xyz;let middle=(low.xyz+high.xyz)*.5;let along=dot(middle-o,d)/dot(d,d);
+  if length(diag)*select(1.,size,isLight)<lodGW*select(along,1.,isLight){
+   let aside=o+d*along-middle;let at=along*size;
+   if dot(aside,aside)<=.09*dot(diag,diag)&&at>=.026&&at<hit.t{
+    hit.t=at;
+    if isLight{hit.typeId=j;return hit;}
+    var leafAt=i;for(var deep=0u;deep<32u&&botanical[leafAt+1u].w==0.;deep++){leafAt+=2u;}
+    selectedGW=leafAt+2u;weightsGW=vec3f(1./3.);winnerGW=j;
+    orientationGW=select(-1.,1.,dot(botanical[leafAt+3u].xyz,cross(d,botanical[leafAt+4u].xyz))>=0.);}
+   i=u32(low.w);continue;}}
  i+=2u;
  count=u32(high.w);
  if forksGW>0u&&count==0u{
@@ -300,7 +328,16 @@ fn woodSlotGW(j:vec2i)->u32{let dim=vec2i(768,512);let offset=vec2i(round(groveC
 fn sunCornerGW(tile:vec2i)->vec2i{return vec2i(tile.x*24,(tile.y*64+1)/3);}
 fn sunTileGW(pixel:vec2i)->vec2i{return vec2i(pixel.x/24,(pixel.y*3+1)/64);}
 fn savedOrderGW(prev:u32)->vec2f{let pair=woodPoseGW[2597u+prev/2u];return select(pair.xy,pair.zw,prev%2u!=0u);}
+var<storage,read_write> groveKeepGW:array<u32>;
+fn stampGroveGW(){
+ let eye=eyeB();let axes=controls[9];
+ var seen=array<f32,12>(eye.x,eye.y,eye.z,axes.x,axes.y,axes.z,axes.w,controls[0].w,controls[1].w,controls[2].x,controls[2].y,botanical[27].x);
+ var moved=groveKeepGW[0]==0u;
+ for(var k=0u;k<12u;k++){let word=bitcast<u32>(seen[k]);if groveKeepGW[1u+k]!=word{groveKeepGW[1u+k]=word;moved=true;}}
+ for(var i=0u;i<292u&&!moved;i++){moved=any(woodPoseGW[i]!=rootStock[3u*(i/2u)+i%2u]);}
+ if moved{groveKeepGW[0]+=1u;}}
 fn shadowTestGW(tile:u32){
+ if tile==0u&&tierGW()>0u{stampGroveGW();}
  let old=woodPoseGW[292u];let shift=vec2i(round((groveCenter()-old.xy)*vec2f(12.8,512./48.)));
  let xy=vec2i(i32(tile%32u),i32(tile/32u));let dim=vec2i(768,512);
  let lo=sunCornerGW(xy)+shift;let hi=sunCornerGW(xy+1)+shift;
@@ -361,8 +398,22 @@ fn groveShade(pt:vec3f)->f32{
  let shadow=vec4f(shadowTapGW(edge),shadowTapGW(edge+vec2i(1,0)),shadowTapGW(edge+vec2i(0,1)),shadowTapGW(edge+vec2i(1)));
  let amount=smoothstep(vec4f(.14),vec4f(.46),shadow-base);
  return mix(mix(amount.x,amount.y,f.x),mix(amount.z,amount.w,f.x),f.y);}
+var<private> wetRockGW:bool;
 fn traceGrove(p:Pixel)->vec4f{
- let e=eyeB();let ray=viewRay(p.uv);let tile=min(vec2u(31u,23u),vec2u(p.uv*vec2f(32.,24.)));
+ let tile=min(vec2u(31u,23u),vec2u(p.uv*vec2f(32.,24.)));
+ let bound=rootStock[5338u+tile.x+32u*tile.y];let slope=(p.uv-.5)*vec2f(controls[0].w,1.)*1.04;
+ if any(slope<bound.xy)||any(slope>bound.zw){return vec4f(0.,0.,0.,180.);}
+ if tierGW()==0u{return shadeGroveGW(p,tile);}
+ let size=vec2u(round((vec2f(p.px)+.5)/p.uv));let index=p.px.x+size.x*p.px.y;
+ if index>=(arrayLength(&groveKeepGW)-16u)/3u{return shadeGroveGW(p,tile);}
+ let slot=16u+3u*index;let key=((groveKeepGW[0]*2654435761u)^(size.x|(size.y<<16u)))|1u;
+ if groveKeepGW[slot+2u]==key{return vec4f(unpack2x16float(groveKeepGW[slot]),unpack2x16float(groveKeepGW[slot+1u]));}
+ let color=shadeGroveGW(p,tile);
+ let front=pack2x16float(color.xy);let back=pack2x16float(color.zw);
+ groveKeepGW[slot]=front;groveKeepGW[slot+1u]=back;groveKeepGW[slot+2u]=select(key,0u,wetRockGW);
+ return vec4f(unpack2x16float(front),unpack2x16float(back));}
+fn shadeGroveGW(p:Pixel,tile:vec2u)->vec4f{
+ let e=eyeB();let ray=viewRay(p.uv);
  let h=groveRay(e,ray,false,768u+tile.x+32u*tile.y,0u);
  if h.t>=179.{return vec4f(0.,0.,0.,180.);}
  let pos=e+ray*h.t;let nl=dot(h.normal,normalize(treeLight));
@@ -373,6 +424,7 @@ fn traceGrove(p:Pixel)->vec4f{
  let uv=select(coord,pos.xz,abs(h.normal.y)>.68);
  let lod=clamp(log2(1.+h.t*1350./controls[1].w),0.,6.);
  if stone{
+ wetRockGW=true;
  let pRock=pos*.61;
  let ax=abs(h.normal);let raw=ax*ax*ax*ax;let w=raw/dot(raw,vec3f(1.));
  let level=max(0.,log2(max(.1,h.t*621./controls[1].w)));

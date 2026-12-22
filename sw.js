@@ -1,10 +1,12 @@
 const CACHE = 'glasswater-assets';
+const IMMUTABLE = ['/game/cdn/', '/vendor/basis-'];
 
 addEventListener('activate', event => event.waitUntil(clients.claim()));
 
 addEventListener('fetch', event => {
   const { request } = event;
-  if (request.method !== 'GET' || !new URL(request.url).pathname.includes('/game/cdn/')) return;
+  const { pathname } = new URL(request.url);
+  if (request.method !== 'GET' || !IMMUTABLE.some(folder => pathname.includes(folder))) return;
   event.respondWith(caches.open(CACHE).then(async cache => {
     const kept = await cache.match(request);
     if (kept) return kept;

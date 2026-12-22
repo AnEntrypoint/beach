@@ -6,6 +6,8 @@ Plain ES modules and WebGPU, served as files by GitHub Pages from the root of ma
 
 - `game/` is the game: WGSL lives in each module's `shader` string. `passes`, `buffers` and `textures` exports describe the frame.
 - `runtime/link.js` assembles one WGSL module per pass from the declarations that pass reaches. `runtime/gpu.js` owns buffers, textures, pipelines and the frame. `runtime/input.js` owns keys, pointer, touch, gamepad and buttons.
+- `runtime/main.js` runs input, game logic and audio on the page. `runtime/renderer.js` drives the GPU, inside `runtime/worker.js` when the browser allows, reached through `runtime/remote.js`. Workers ignore import maps, so game code imports by relative path.
+- `runtime/basis.js` loads KTX2 textures and unpacks the plant model. `vendor/` holds the Basis transcoder. `tools/` rebuilds the small, KTX2 and packed plant assets; the `.glb` in `game/cdn` is its input and is not fetched.
 - `runtime/settings.js` holds the tuning values the Spawn project kept in its `.yml` files.
 
 ## Contract the shaders rely on
@@ -34,10 +36,17 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 ## Performance
 
 - The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
-- Compare changes with `?quality=sharp&stats`, which holds the resolution still. Timing mode splits every compute step into its own pass, so its total is a little higher than normal play.
-- `storeWaveGW` only records replay audits and is skipped. `bedStampGW` must keep running.
-- Textures are lossless. Asset names carry the sha256 of their bytes and `sw.js` caches them forever, so a changed asset needs a new name.
+- Quality tier: `tierGW()` in WGSL, `controls[11]` = tier, sim dt, air bank, small grid. 0 is the original picture and must stay pixel-identical; 1 is the default; 2 is low.
+- Check tier 0 with a screenshot diff of `?bench=1`, `?bench=2` and `?bench=5` against the previous commit; two runs of one route are identical. Look at tiers 1 and 2 by eye.
+- A pass may set `every` (per tier), `tiers`, `when`, `sim` or `indirect`. `sim` passes run on the fixed tick (60 Hz, 30 Hz on tier 2), and anything that alternates between frames has to follow that tick.
+- `keepGW` holds -1 for "not sampled". `opticsSeenGW` holds the last run's wet flags and grid origin, which keeps skipped optics tiles zero. `listOpticsGW`, `markOpticsGW` and `wetOpticsGW` share one `every` cadence.
+- Plant wind is stepped on tiers 1 and 2 and traced pixels are reused between steps. Anything new that changes the plant image must be added to `stampGroveGW`.
+- The sea trace on tiers 1 and 2 starts from a coarse pass and the previous frame's distance. The latter is the one exception to "no temporal history": it only seeds the search.
+- Timing mode splits every compute step into its own pass, so its total is a little higher than normal play.
+- Tier 0 uses the original textures; tiers 1 and 2 use KTX2 where the GPU supports BC or ASTC. Textures with `later` show a flat stand-in until they arrive, except in bench mode.
+- Asset names carry the sha256 of their bytes and `sw.js` caches them forever, so a changed asset needs a new name.
 - A new module needs a `modulepreload` line in `index.html`.
+- Not done, with reasons: separate sea, sand and sky passes (each pass clears its target, and branches already skip the work); quantised plant vertices and packed simulation buffers (both would change tier 0).
 
 ## Code rules
 

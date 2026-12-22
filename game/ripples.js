@@ -14,7 +14,7 @@ var<storage,read> capillary:array<vec4f>;
 var<storage,read_write> optics:array<vec4f>;
 fn ixR(j:vec2i)->u32{let c=vec2u(clamp(j,vec2i(0),vec2i(767)));return c.x+c.y*768u;}
 
-fn rippleBatchGW(i:u32){if i<147456u{rippleInputsGW(i);}else if i<147504u{wetOrderBuildGW(i-147456u);}else{columnSumGW(i-147504u);}}
+fn rippleBatchGW(i:u32){if i<147456u{if tierGW()!=1u||!restTickGW(){rippleInputsGW(i);}}else{columnSumGW(i-147456u);}}
 fn rippleInputsGW(i:u32){let cell=shore[i];let h=cell.y;
  if h<.002{alignedfizz[294912u+i]=vec4f(0.);return;}
  let j=vec2i(i32(i%384u),i32(i/384u));let dx=vec2i(1,0);
@@ -37,7 +37,7 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  let tick=min(.0372,dt);let flow=current[site];let speed=patchInfo.y;
  let vel=flow.xy/(1.+speed*1.32);
 
- let shift=vec2i(round((gridB()-alignedshore[147457u].xy)*24.));
+ let shift=vec2i(round((gridB()-alignedshore[select(147457u,147458u,tierGW()==1u)].xy)*24.));
  let k=i32(i);let col=i%768u;
  let dx=vec2i(select(-1,767,col==0u),select(1,-767,col==767u));
  let dy=vec2i(select(-768,589056,i<768u),select(768,-589056,i>=589056u));
@@ -84,12 +84,28 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
 
 var<workgroup> rippleHeightsGW:array<f32,324>;
 
-fn wetOrderBuildGW(row:u32){let base=48u*row;var front=base;var back=base+48u;
- for(var x=0u;x<48u;x++){let tile=base+x;if dryBlocksGW[2304u+tile]!=0u{dryBlocksGW[front]=tile;front++;}else{back--;dryBlocksGW[back]=tile|4096u;}}}
+var<storage,read_write> opticsArgsGW:array<atomic<u32>>;
+var<storage,read_write> opticsListGW:array<u32>;
+var<storage,read> opticsSeenGW:array<u32>;
+fn resetOpticsGW(i:u32){atomicStore(&opticsArgsGW[0],0u);atomicStore(&opticsArgsGW[1],1u);atomicStore(&opticsArgsGW[2],1u);}
+fn listOpticsGW(tile:u32){
+ let cell=vec2i(i32(tile%48u),i32(tile/48u));
+ let wet=dryBlocksGW[2304u+tile]!=0u;
+ let prior=vec2i(bitcast<i32>(opticsSeenGW[2304]),bitcast<i32>(opticsSeenGW[2305]));
+ let moved=abs(vec2i(round(gridB()*24.))-prior);
+ var due=wet||any(moved>=vec2i(16));
+ if !due{
+  if all(moved==vec2i(0)){due=opticsSeenGW[tile]!=0u;}
+  else{for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){
+   let q=(cell+vec2i(x,y)+48)%48;due=due||opticsSeenGW[q.x+48*q.y]!=0u;}}}}
+ if due{let slot=atomicAdd(&opticsArgsGW[0],1u);opticsListGW[slot]=tile|select(4096u,0u,wet);}}
+fn markOpticsGW(old:u32,i:u32,dt:f32)->u32{
+ if i<2304u{return u32(dryBlocksGW[2304u+i]!=0u);}
+ return bitcast<u32>(vec2i(round(gridB()*24.))[i-2304u]);}
 fn capIndexGW(p:vec2i)->u32{
  let w=select(p,p-768,p>=vec2i(768));return u32(w.x+768*w.y);}
 @compute @workgroup_size(256) fn wetOpticsGW(@builtin(global_invocation_id) gid:vec3u){
- let id=gid.x;let lane=id%256u;let task=dryBlocksGW[id/256u];let tile=task&4095u;let base=vec2i(i32(tile%48u),i32(tile/48u))*16;let local=vec2i(i32(lane%16u),i32(lane/16u));let j=base+local;
+ let id=gid.x;let lane=id%256u;let task=opticsListGW[id/256u];let tile=task&4095u;let base=vec2i(i32(tile%48u),i32(tile/48u))*16;let local=vec2i(i32(lane%16u),i32(lane/16u));let j=base+local;
  let origin=wrapRippleB(base+vec2i(round(gridB()*24.))-1);let i=capIndexGW(origin+local+1);
  let live=task<4096u;
 
@@ -119,16 +135,17 @@ fn focusB(old:vec4f,i:u32,dt:f32,j:vec2i,k:i32,slope:vec2f)->vec4f{
  let area=(1.+scale*(l+r-2.*c))*(1.+scale*(u+b-2.*c))-scale*scale*crossD*crossD;
 
  let irradiance=.36+.69*inverseSqrt(.16+area*area);
- let prior=j+vec2i(round((gridB()-alignedshore[147457u].xy)*24.));
- let past=select(old,vec4f(0.),controls[3].w>0.||any(prior<vec2i(0))||any(prior>=vec2i(768)));let hold=exp(-min(.05,dt)*16.)*past.w;
+ let pace=select(1.,2.,tierGW()>0u);
+ let prior=j+vec2i(round((gridB()-alignedshore[select(147457u,147458u,tierGW()>0u)].xy)*24.));
+ let past=select(old,vec4f(0.),controls[3].w>0.||any(prior<vec2i(0))||any(prior>=vec2i(768)));let hold=exp(-min(.05,dt)*16.*pace)*past.w;
 
  let currentLight=mix(irradiance,past.z,hold);
  if h<=.18{return vec4f(slope,currentLight,1.);}
  if infoGW.w<16.{return vec4f(slope,currentLight,1.);}
  let speedLens=(controls[7].w%1000.)*.01;
- let retention=exp(-min(.08,dt)*5.2*speedLens/max(.001,1.-speedLens));
+ let retention=exp(-min(.08,dt)*5.2*pace*speedLens/max(.001,1.-speedLens));
  let lastLens=coastView[765354u+i];
- let validLens=past.w>0. && abs(lastLens.w-controls[1].x)<.06&&lastLens.w>0.;
+ let validLens=past.w>0. && abs(lastLens.w-controls[1].x)<.06*pace&&lastLens.w>0.;
  let instantLens=vec3f(slope,currentLight);
  coastView[765354u+i]=vec4f(mix(instantLens,select(instantLens,lastLens.xyz,validLens),retention),controls[1].x);
  return vec4f(slope,currentLight,1.);}

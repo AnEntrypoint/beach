@@ -8,7 +8,7 @@ const hand=new Float32Array(48)
 
 let route=0
 export function replayBreak(id){route=id}
-export function setTier(tier){hand[44]=tier}
+export function setTier(tier,windowed){hand[44]=tier;hand[47]=Number(windowed)}
 export function setBank(bank){hand[46]=bank}
 export function urgent(){return hand[12]!==0||hand[15]!==0}
 export function setSimDt(value){hand[45]=value}
@@ -41,6 +41,8 @@ filmPush:()=>147456*16,
 coastView:()=>(1564900+196608+2304)*16,
 
 outerSurf:()=>24577*16,
+
+keepGW:()=>147456*4,opticsArgsGW:()=>16,opticsListGW:()=>2304*4,opticsSeenGW:()=>2306*4,
 
 alignedshore:()=>147459*16,
 
@@ -87,8 +89,8 @@ export const passes=[
 {sim:true,shader:'waveTile1',count:147456},
 {sim:true,shader:'waveTile2',count:147456},
 {sim:true,shader:'waveTile3',count:147456},
-{sim:true,shader:'waveTile4',count:147456},
-{sim:true,shader:'waveTile5',count:147456},
+{sim:true,shader:'waveTile4',count:147456,tiers:[0,1]},
+{sim:true,shader:'waveTile5',count:147456,tiers:[0,1]},
 {sim:true,shader:'waveTile6',count:147456},
 {sim:true,shader:'waveTile7',count:147456},
 
@@ -133,11 +135,14 @@ export const passes=[
 {sim:true,shader:'gatherBoilGW',count:147456},
 {sim:true,shader:'firstBoilB',target:'boilNow'},
 {sim:true,shader:'closeStrand',count:147456},
-{sim:true,shader:'rippleBatchGW',count:294960},
+{sim:true,shader:'rippleBatchGW',count:294912},
 
-{sim:true,shader:'wavelet',target:'capillary'},
+{sim:true,shader:'wavelet',target:'capillary',every:[1,2,1]},
 
-{sim:true,shader:'wetOpticsGW',count:589824},
+{sim:true,shader:'resetOpticsGW',count:1,every:[1,2,2]},
+{sim:true,shader:'listOpticsGW',count:2304,every:[1,2,2]},
+{sim:true,shader:'markOpticsGW',target:'opticsSeenGW',count:2306,every:[1,2,2]},
+{sim:true,shader:'wetOpticsGW',count:589824,indirect:['opticsArgsGW',0],every:[1,2,2]},
 
 {sim:true,shader:'packCoast',count:295018},
 

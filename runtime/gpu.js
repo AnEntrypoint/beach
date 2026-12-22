@@ -1,6 +1,7 @@
 import { library, closure } from './link.js';
 import { createTimer } from './timer.js';
 import { createPresenter } from './present.js';
+import { compressedFeatures, supportsCompressed, loadCompressed } from './basis.js';
 
 const FEATURE_ENABLES = { 'shader-f16': 'f16', subgroups: 'subgroups' };
 const SLOT = 256;
@@ -23,7 +24,7 @@ export async function createDevice({ timed }) {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('WebGPU is present but no graphics adapter is available.');
   const wanted = ['maxStorageBuffersPerShaderStage', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX'];
-  const wishes = [...Object.keys(FEATURE_ENABLES), ...(timed ? ['timestamp-query'] : [])];
+  const wishes = [...Object.keys(FEATURE_ENABLES), ...compressedFeatures, ...(timed ? ['timestamp-query'] : [])];
   const requiredFeatures = wishes.filter(feature => adapter.features.has(feature));
   return adapter.requestDevice({ requiredFeatures, requiredLimits: Object.fromEntries(wanted.map(k => [k, adapter.limits[k]])) });
 }
@@ -47,7 +48,7 @@ function mipmapper(device) {
   };
 }
 
-export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small }) {
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager }) {
   const timer = timed ? createTimer(device) : null;
   const presenter = createPresenter(device, canvasFormat);
   const sources = modules.map(m => m.shader).filter(Boolean);
@@ -71,7 +72,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const spec = bufferSpecs[name];
     if (!spec) throw new Error('no buffer for ' + name);
     const array = typeof spec === 'function' ? null : spec;
-    const size = Math.ceil((array ? array.byteLength : spec(1)) / 16) * 16;
+    const size = Math.ceil((array ? array.byteLength : spec(1, { tier, small })) / 16) * 16;
     const make = () => device.createBuffer({ label: name, size, usage });
     entry = { copies: targets.has(name) ? [make(), make()] : [make()], current: 0, count: size / 16, size, staging: null };
     if (array) for (const copy of entry.copies) device.queue.writeBuffer(copy, 0, array.buffer, array.byteOffset, array.byteLength);
@@ -80,7 +81,15 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   }
 
   const mips = mipmapper(device);
+  const uploadCompressed = async (name, spec) => {
+    if (tier === 0 || !spec.compressed || !supportsCompressed(device)) return false;
+    const path = small && spec.compressed.small ? spec.compressed.small : spec.compressed.source;
+    const texture = await loadCompressed(device, new URL('../game/' + path, import.meta.url)).catch(error => console.error(error));
+    if (texture) images.set(name, texture.createView());
+    return Boolean(texture);
+  };
   const upload = async (name, spec) => {
+    if (await uploadCompressed(name, spec)) return;
     const source = small && spec.small ? spec.small : spec.source;
     const bitmap = await createImageBitmap(await (await asset(source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     const texture = device.createTexture({
@@ -93,8 +102,9 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     images.set(name, texture.createView());
   };
   const pictures = Object.entries(textureSpecs).filter(([, s]) => s.source);
-  await Promise.all(pictures.filter(([, spec]) => !spec.later).map(([name, spec]) => upload(name, spec)));
-  for (const [name, spec] of pictures.filter(([, s]) => s.later)) {
+  const streamed = pictures.filter(([, spec]) => spec.later && !eager);
+  await Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
+  for (const [name, spec] of streamed) {
     const stand = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: stand }, new Uint8Array(spec.later), { bytesPerRow: 4 }, [1, 1]);
     images.set(name, stand.createView());
@@ -207,7 +217,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   if (failed.length) throw new Error(failed.join('\n'));
   const steps = results.map(r => r.value);
   const forget = () => { for (const step of steps) step.cache.clear(); };
-  for (const [name, spec] of pictures.filter(([, s]) => s.later)) upload(name, spec).then(forget);
+  for (const [name, spec] of streamed) upload(name, spec).then(forget).catch(error => console.error(error));
 
   let size = [0, 0];
   function resize(width, height) {

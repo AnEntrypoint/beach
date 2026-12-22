@@ -1,4 +1,4 @@
-import {context,output} from 'lib/sound/core'
+import {context,output} from '../runtime/sound.js'
 
 const water=new Float32Array(256*8+8), enabled=new Float32Array(4)
 export const buffers={beachWaterGW:water,observeGW:enabled}

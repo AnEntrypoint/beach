@@ -19,13 +19,20 @@ A gamepad's sticks walk and look.
 
 ## Speed
 
-The resolution drops by itself, down to 60%, when frames arrive late. Add these to the address:
+The resolution drops by itself, down to 60%, when frames arrive late, and the picture is sharpened back up to the window size. Add these to the address:
 
 | Address ending | Effect |
 | --- | --- |
+| `?quality=balanced` | the default: close to the original look, much cheaper |
+| `?quality=high` | the original picture, resolution still adjusts |
+| `?quality=sharp` | the original picture at full resolution |
+| `?quality=low` | coarser water, foam and plants, simulation at 30 Hz |
 | `?quality=fast` | the lighter phone renderer |
-| `?quality=sharp` | always full resolution |
+| `?grid=small` | a smaller simulated water window, with thinner foam (low quality only) |
+| `?fps=30` | cap the frame rate to save power |
 | `?stats` | frame rate, resolution and GPU time per pass |
+| `?bench=1` | replay a fixed camera route (1 sea, 2 sand, 5 underwater) at full resolution |
+| `?worker=0` | render on the page's own thread |
 
 They combine, for example `?quality=sharp&stats`.
 

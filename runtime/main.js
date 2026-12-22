@@ -1,4 +1,5 @@
-import { createDevice, createMachine } from './gpu.js';
+import { createRenderer, asset } from './renderer.js';
+import { connectWorker } from './remote.js';
 import { gpuApi } from './api.js';
 import { readOptions } from './options.js';
 import { createPacer, createSimClock } from './clock.js';
@@ -13,23 +14,11 @@ const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'be
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };
-const asset = async path => {
-  const response = await fetch(new URL('../game/' + path, import.meta.url));
-  if (!response.ok) throw new Error(path + ' answered ' + response.status);
-  return response;
-};
-
 const options = readOptions(location.search);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('../sw.js', import.meta.url));
 
 async function start() {
   say('Waking the graphics card…');
-  const device = await createDevice({ timed: options.timed });
-  device.lost.then(info => say('The graphics device was lost. Reload the page. ' + info.message));
-  const format = navigator.gpu.getPreferredCanvasFormat();
-  const context = screen.getContext('webgpu');
-  context.configure({ device, format, alphaMode: 'opaque' });
-
   const input = createControls(navigatorB.schema, navigatorB.starts);
   const boxes = createBoxes(document.getElementById('boxes'));
   const me = { name: 'you' };
@@ -63,17 +52,21 @@ async function start() {
   const light = pointer.touch || options.fast;
   const frameLayout = await import(light ? '../game/phoneFrame.js' : '../game/wideFrame.js');
   const modules = [front, ...rest];
-  const machine = await createMachine(device, {
+  const config = {
+    canvas: screen,
     modules,
+    names: MODULES,
     passes: [...front.passes, ...frameLayout.passes],
-    canvasFormat: format,
-    asset,
     timed: options.timed,
     tier: options.tier,
     small: pointer.touch,
+    eager: options.bench !== null,
     progress: (done, total) => say('Building the tide… ' + done + ' of ' + total),
-  });
-  front.setTier(options.tier);
+    lost: message => say('The graphics device was lost. Reload the page. ' + message),
+  };
+  const remote = options.worker ? await connectWorker(screen) : null;
+  const machine = remote ? await remote(config) : await createRenderer(config);
+  front.setTier(options.tier, options.windowed);
   globalThis.gpu = gpuApi(modules, machine);
   for (const handler of listeners.gpu) handler();
 
@@ -96,15 +89,13 @@ async function start() {
   }
 
   function tick(now) {
-    if (!bench && !pace(now)) return requestAnimationFrame(tick);
+    if (machine.busy() || (!bench && !pace(now))) return requestAnimationFrame(tick);
     const elapsed = now - last;
     last = now;
     const dt = bench ? 1 / 30 : Math.min(0.1, Math.max(0.001, elapsed / 1000));
     const scale = adapt(elapsed) / ceiling;
     const outputSize = measureExtent(now);
     const [width, height] = outputSize.map(v => Math.max(1, Math.round(v * scale)));
-    if (screen.width !== outputSize[0] || screen.height !== outputSize[1]) [screen.width, screen.height] = outputSize;
-    machine.resize(width, height);
     input.update(dt);
     const sim = bench ? { run: true, dt, frame: dt } : clock(dt, front.urgent());
     front.setSimDt(sim.dt);
@@ -114,12 +105,12 @@ async function start() {
     for (const handler of listeners.frame) handler(now / 1000, dt);
     flags.clear();
     if (audio.state === 'running') flags.add('audio');
-    machine.frame({ output: context.getCurrentTexture().createView(), outputSize, flags, skip, sim });
+    machine.render({ size: [width, height], outputSize, flags, skip, sim });
     input.settle();
     report?.(now, width, height, machine.timings);
     if (++frames === 2) say('');
     document.body.dataset.frames = frames;
-    if (frames === bench?.frames) document.body.dataset.bench = JSON.stringify(Object.fromEntries(machine.timings()));
+    if (frames === bench?.frames) machine.settled().then(() => { document.body.dataset.bench = JSON.stringify(Object.fromEntries(machine.timings())); });
     else requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);

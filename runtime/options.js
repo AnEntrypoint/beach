@@ -13,5 +13,6 @@ export function readOptions(search) {
     fixed: quality === 'sharp' || bench !== null,
     cap: Number(query.get('fps')) || 0,
     worker: query.get('worker') !== '0',
+    windowed: query.get('grid') === 'small',
   };
 }

@@ -1,6 +1,87 @@
 import './barrelLight.js'
 
-export const textures={eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg"},hitMapGW:{size:1,format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rgba8unorm"},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp"}}
+const RAFT_SIZE=384,RAFT_SPAN=24,RAFT_ORIGIN=[-12,-18],RAFT_SEAM=2
+
+function mixedBits(x,y,z){
+ let a=(Math.imul(x,1664525)+1013904223)>>>0,b=(Math.imul(y,1664525)+1013904223)>>>0,c=(Math.imul(z,1664525)+1013904223)>>>0
+ a=(a+Math.imul(b,c))>>>0;b=(b+Math.imul(c,a))>>>0;c=(c+Math.imul(a,b))>>>0
+ a=(a^(a>>>16))>>>0;b=(b^(b>>>16))>>>0;c=(c^(c>>>16))>>>0
+ a=(a+Math.imul(b,c))>>>0;b=(b+Math.imul(c,a))>>>0;c=(c+Math.imul(a,b))>>>0
+ return [(a>>>8)/16777216,(b>>>8)/16777216,(c>>>8)/16777216]
+}
+
+function lobeTable(){
+ const known=new Map()
+ return (cx,cy,cz,side)=>{
+  const key=(cx&1023)<<21|(cy&1023)<<11|(cz&1023)<<1|side
+  let found=known.get(key)
+  if(!found){
+   const x=(cx*2+side)>>>0,y=(cy*2+side)>>>0,z=(cz*2+side)>>>0
+   const n=mixedBits(x+371,y+827,z+3321),w=mixedBits(x+411,y+29,z+9173)
+   known.set(key,found=[.45*(n[0]-.5),.45*(n[1]-.5),.45*(n[2]-.5),w[0]-.5,w[1]-.5,1.07+.45*w[2]])
+  }
+  return found
+ }
+}
+
+function poreField(lobes,mx,my,mz,turnX,turnY){
+ const d=2*(mx*.36+my*.48+mz*.8),vx=mx-d*.36,vy=my-d*.48,vz=mz-d*.8
+ let sum=0,variance=.012
+ for(let side=0;side<2;side++){
+  const off=.5*side,bx=Math.floor(vx-off),by=Math.floor(vy-off),bz=Math.floor(vz-off)
+  for(let k=0;k<8;k++){
+   const cx=bx+(k&1),cy=by+((k>>1)&1),cz=bz+(k>>2)
+   const ex=Math.abs(vx-cx-off),ey=Math.abs(vy-cy-off),ez=Math.abs(vz-cz-off),far=Math.max(ex,ey,ez)
+   const nx=Math.max(ex-.225,0),ny=Math.max(ey-.225,0),nz=Math.max(ez-.225,0)
+   if(far>=1||nx*nx+ny*ny+nz*nz>=.93458)continue
+   const lobe=lobes(cx,cy,cz,side)
+   const dx=vx-cx-off-lobe[0],dy=vy-cy-off-lobe[1],dz=vz-cz-off-lobe[2],rr=dx*dx+dy*dy+dz*dz
+   if(rr>=.93458)continue
+   const w=Math.max(0,1-rr*lobe[5]),edge=Math.min(1,Math.max(0,(far-.82)/.18))
+   const weight=w*w*w*(1-edge*edge*(3-2*edge))
+   sum+=weight*(lobe[3]*turnX+lobe[4]*turnY);variance+=weight*weight
+  }
+ }
+ return sum/Math.sqrt(variance)
+}
+
+function seamTaps(s){
+ const t=Math.min(1,Math.max(0,(s-(RAFT_SPAN-RAFT_SEAM))/RAFT_SEAM)),w=t*t*(3-2*t)
+ return w>0?[[s,1-w],[s-RAFT_SPAN,w]]:[[s,1]]
+}
+
+function bakeRaft(){
+ const lobes=lobeTable(),out=new Float32Array(RAFT_SIZE*RAFT_SIZE)
+ const field=(x,y)=>.44*poreField(lobes,(.941*x+.337*y)*2.17,(.941*y-.337*x)*2.17,14.29,.6,.8)+.79*poreField(lobes,(.492*x-.871*y)*5.91,(.492*y+.871*x)*5.91,-4.31,.8,-.6)
+ const taps=Array.from({length:RAFT_SIZE},(_,i)=>seamTaps((i+.5)/RAFT_SIZE*RAFT_SPAN))
+ for(let j=0;j<RAFT_SIZE;j++){
+  const rows=taps[j]
+  for(let i=0;i<RAFT_SIZE;i++){
+   const columns=taps[i]
+   let sum=0,power=0
+   for(let row=0;row<rows.length;row++)for(let column=0;column<columns.length;column++){
+    const w=rows[row][1]*columns[column][1]
+    sum+=w*field(columns[column][0]+RAFT_ORIGIN[0],rows[row][0]+RAFT_ORIGIN[1]);power+=w*w
+   }
+   out[i+RAFT_SIZE*j]=.5+sum/Math.sqrt(power)
+  }
+ }
+ return out
+}
+
+export const buffers={raftBakeGW:globalThis.pointer?.touch?new Float32Array(1):bakeRaft()}
+
+export const variants={lagoonMarchGW:{needs:'shader-f16',shader:`fn lagoonMarchGW(ambient:vec3f,beams:vec3f,absorb:vec3f,shaft:f32,ratio:f32,steps:i32)->mat2x3f{
+ if tierGW()==0u{
+  var passed=vec3f(1.);var gathered=vec3f(0.);var beam=shaft;
+  for(var k=0;k<steps;k++){gathered+=passed*(ambient+beams*beam);passed*=absorb;beam*=ratio;}
+  return mat2x3f(gathered,passed);}
+ var passed=vec3<f16>(1.h);var gathered=vec3<f16>(0.h);var beam=f16(shaft);
+ let still=vec3<f16>(ambient);let lit=vec3<f16>(beams);let keep=vec3<f16>(absorb);let fade=f16(ratio);
+ for(var k=0;k<steps;k++){gathered+=passed*(still+lit*beam);passed*=keep;beam*=fade;}
+ return mat2x3f(vec3f(gathered),vec3f(passed));}`}}
+
+export const textures={coarseRayGW:{size:.125,scale:[0,1,1],format:"r16float"},pastSeaGW:{size:1,scale:[0,.707,.5],format:"rgba16float"},eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg",small:'cdn/value.ce933e46982b6f53f57bc3a1e78c889b07856b44a64287a7928e348ec9ad2035.webp'},hitMapGW:{size:1,scale:[1,.707,.5],format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rg8unorm",later:[128,128,0,255]},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp",small:'cdn/value.9ce784d7cf1def7d71597fee23777af56402fdce1dc0a6f66a1f2340719725ae.webp',compressed:{source:'cdn/value.b8159ac83ecf74ac6e63b82f0f61c38f32bbc8ddf3b514aafd0ee6ec1ff7cefc.ktx2',small:'cdn/value.840e530b3b63bbe06b70c221bc77a04bbfe336d80be2d7903884c372649324d7.ktx2'}}}
 export const shader=`
 
 fn coastBlendB(p:vec2f)->f32{let d=abs(p-gridB());return smoothstep(11.7,15.75,max(d.x,d.y));}
@@ -199,6 +280,10 @@ fn sandSun(p:vec2f)->f32{
  let uv=(p-gridB()+16.)*24.-.5;let j=vec2i(floor(uv));let f=fract(uv);let x=vec2i(1,0);
  let v=mix(mix(seabedLux(j),seabedLux(j+x),f.x),mix(seabedLux(j+x.yx),seabedLux(j+1),f.x),f.y);
  return mix(1.,v,1.-smoothstep(11.,14.,distance(p,controls[2].xy)));}
+fn lagoonMarchGW(ambient:vec3f,beams:vec3f,absorb:vec3f,shaft:f32,ratio:f32,steps:i32)->mat2x3f{
+ var passed=vec3f(1.);var gathered=vec3f(0.);var beam=shaft;
+ for(var k=0;k<steps;k++){gathered+=passed*(ambient+beams*beam);passed*=absorb;beam*=ratio;}
+ return mat2x3f(gathered,passed);}
 fn lagoonLight(q:vec3f,r:vec3f,n:vec3f,depthW:f32,l:f32,t:f32,foam:f32,roller:f32,eye:vec3f,floorY:f32)->vec3f{
 let ray=refract(r,n,.751);let down=max(.29,-ray.y);var len=min(4.,depthW/down);
 if l<18.{let bedY=terrainB(q.xz+ray.xz*len).x;len=mix(clamp((q.y-bedY)/down,len*.4,len*1.6),len,smoothstep(13.,18.,l));}
@@ -208,16 +293,14 @@ var grains=0.;if distance(q.xz,controls[2].xy)<15.{grains=mix(mix(sediment[sandS
 let silt=smoothstep(.002,.055,grains/max(.03,depthW))*(1.-smoothstep(13.,15.,distance(q.xz,controls[2].xy)));
 let sigma=vec3f(3.9,1.72,1.52)+vec3f(foam*1.8)+silt*vec3f(1.4,2.1,3.3);
 let steps=select(2,5,l<17.);let ds=len/f32(steps);let absorb=exp(-sigma*ds);
-var throughput=vec3f(1.);var scatter=vec3f(0.);var lens=0.;
 let back=.58*smoothstep(.36,.99,-r.z)*smoothstep(.08,.68,depthW)*roller;
 
 let fallGW=-max(0.,-ray.y)*2.25*ds;
-var shaftGW=.96*exp(.5*fallGW);let ratioGW=exp(fallGW);
 let tintGW=vec3f(.42,.32,.16);
 let ambientGW=(1.-absorb)*mix(.58*tintSea,.64*tintGW,silt*.62);
 let beamsGW=(1.-absorb)*mix(.55*tintSea+vec3f(.055,.35,.215)*back+vec3f(.17,.23,.21)*foam,.44*tintGW,silt*.62);
-for(var k=0;k<steps;k++){
- scatter+=throughput*(ambientGW+beamsGW*shaftGW);throughput*=absorb;shaftGW*=ratioGW;}
+let marchedGW=lagoonMarchGW(ambientGW,beamsGW,absorb,.96*exp(.5*fallGW),exp(fallGW),steps);
+let scatter=marchedGW[0];let throughput=marchedGW[1];
 
 if throughput.z<.0005 && len>3.9{return scatter;}
 let descent=max(.12,-r.y);var floorPt=q.xz;
@@ -368,7 +451,13 @@ fn steadyIslandsGW(point:vec2f,raw:f32,firstDrift:vec2f,firstValue:f32)->f32{
  if any(a.yz!=lastDrift){lastDrift=a.yz;if all(a.yz==firstDrift){lastValue=firstValue;}else{lastValue=raftIslandsB(point-a.yz)-.5;}}
  sum+=w*lastValue;total+=w;}
  return islandJumpGW(raw,.5+sum/max(.0001,total),controls[8].w*smoothstep(.0,.22,total));}
-fn raftIslandsB(q:vec2f)->f32{return raftBandsGW(q,0.);}
+var<storage,read> raftBakeGW:array<f32>;
+fn raftLookupGW(q:vec2f)->f32{
+ let s=fract((q-vec2f(-12.,-18.))/24.)*384.-.5;
+ let base=floor(s);let f=s-base;
+ let a=vec2u((vec2i(base)+vec2i(384))%vec2i(384));let b=(a+vec2u(1u))%vec2u(384u);
+ return mix(mix(raftBakeGW[a.x+384u*a.y],raftBakeGW[b.x+384u*a.y],f.x),mix(raftBakeGW[a.x+384u*b.y],raftBakeGW[b.x+384u*b.y],f.x),f.y);}
+fn raftIslandsB(q:vec2f)->f32{if tierGW()>0u{return raftLookupGW(q);}return raftBandsGW(q,0.);}
 fn raftBandsGW(q:vec2f,strength:f32)->f32{
  let a=vec2f(.941*q.x+.337*q.y,.941*q.y-.337*q.x);
  let b=vec2f(.492*q.x-.871*q.y,.492*q.y+.871*q.x);
@@ -446,11 +535,72 @@ fn jetColumnGW(v:vec3f)->vec4f{
 fn waterGapB(v:vec3f)->f32{return v.y-highB(v.xz);}
 
 fn tileOutsideGW(p:vec2f,d:vec2f)->bool{let delta=p-gridB();return any((abs(delta)>=vec2f(15.75))&(delta*d>=vec2f(0.)));}
+fn poseSigGW()->vec2f{
+ let eyeAndRoute=vec4f(eyeB(),controls[10].x);
+ return fract(vec2f(dot(eyeAndRoute,vec4f(17.31,29.77,11.13,53.7)),dot(controls[9],vec4f(41.3,23.9,31.7,19.1))+controls[0].w*7.77));}
+fn clearAboveGW(uv:vec2f,d:f32)->bool{let v=eyeB()+viewRay(uv)*d;return v.y-highB(v.xz)>.1+.008*d;}
+fn coarseSeaGW(p:Pixel)->vec4f{
+ if controls[10].z>.5||tierGW()==0u||coastView[1355210u].w<0.{return vec4f(0.);}
+ let e=eyeB();let r=viewRay(p.uv);var l=.04;var safe=.04;
+ for(var i=0;i<48;i++){
+  let v=e+r*l;let h=v.y-highB(v.xz);
+  if h<.18+.02*l{break;}
+  safe=l;
+  if l>40.||(r.y>0.&&v.y>8.){safe=40.;break;}
+  l+=max(.08+.02*l,h*.5);}
+ return vec4f(safe,0.,0.,1.);}
+fn keepSeaGW(p:Pixel)->vec4f{
+ let extent=vec2i(textureDimensions(hitMapGW));
+ let at=clamp(vec2i(p.uv*vec2f(extent)),vec2i(0),extent-vec2i(1));
+ return vec4f(textureLoad(hitMapGW,at,0).x,poseSigGW(),1.);}
+fn seedSeaGW(p:Pixel)->f32{
+ if coastView[1355210u].w<0.{return .04;}
+ var start=.04;
+ let coarseExtent=vec2i(textureDimensions(coarseRayGW));
+ if coarseExtent.x>1{
+  let at=vec2i(p.uv*vec2f(coarseExtent));var safe=1000.;
+  for(var k=0;k<9;k++){safe=min(safe,textureLoad(coarseRayGW,clamp(at+vec2i(k%3-1,k/3-1),vec2i(0),coarseExtent-vec2i(1)),0).x);}
+  start=max(start,.8*safe-.25);}
+ let pastExtent=vec2i(textureDimensions(pastSeaGW));
+ if pastExtent.x>1{
+  let at=vec2i(p.uv*vec2f(pastExtent));let pose=poseSigGW();var closest=1000.;
+  for(var k=0;k<9;k++){
+   let kept=textureLoad(pastSeaGW,clamp(at+vec2i(k%3-1,k/3-1),vec2i(0),pastExtent-vec2i(1)),0);
+   if kept.w<.5||kept.x<0.||any(abs(kept.yz-pose)>vec2f(.002)){closest=0.;break;}
+   closest=min(closest,kept.x);}
+  start=max(start,.85*closest-.3);}
+ if start>.04&&!clearAboveGW(p.uv,start){start=.04;}
+ return start;}
 fn traceSeaGW(p:Pixel)->vec4f{
-
  if controls[10].z>.5{return vec4f(0.);}
-let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.187,.068,-1.));var l=.04;var last=.0;var hit=false;
-
+ var start=.04;if tierGW()>0u{start=seedSeaGW(p);}
+ return seaMarchGW(p.uv,start);}
+fn plantNearGW(at:vec2i,extent:vec2i)->bool{let w=textureSampleLevel(groveView,nearestSampler,(vec2f(at)+.5)/vec2f(extent),0.).w;return w>.01&&w<160.;}
+fn seaHitGW(uv:vec2f)->vec2f{
+ let extent=vec2i(textureDimensions(hitMapGW));
+ if tierGW()==0u||all(vec2f(extent)==camera.resolution){return textureLoad(hitMapGW,vec2i(uv*vec2f(extent)),0).xy;}
+ let texel=uv*vec2f(extent)-.5;let base=vec2i(floor(texel));let f=fract(texel);let top=extent-vec2i(1);
+ let atA=clamp(base,vec2i(0),top);let atB=clamp(base+vec2i(1,0),vec2i(0),top);let atC=clamp(base+vec2i(0,1),vec2i(0),top);let atD=clamp(base+vec2i(1),vec2i(0),top);
+ let a=textureLoad(hitMapGW,atA,0).xy;let b=textureLoad(hitMapGW,atB,0).xy;let c=textureLoad(hitMapGW,atC,0).xy;let d=textureLoad(hitMapGW,atD,0).xy;
+ let depth=vec4f(a.x,b.x,c.x,d.x);let mask=vec4f(a.y,b.y,c.y,d.y);
+ let ownPlant=textureSampleLevel(groveView,nearestSampler,uv,0.).w;
+ if all(depth<vec4f(0.)){
+  if ownPlant>.01&&ownPlant<160.{return a;}
+  if plantNearGW(atA,extent)||plantNearGW(atB,extent)||plantNearGW(atC,extent)||plantNearGW(atD,extent){return seaMarchGW(uv,.04).xy;}
+  return a;}
+ let low=min(min(depth.x,depth.y),min(depth.z,depth.w));let high=max(max(depth.x,depth.y),max(depth.z,depth.w));
+ let sameKind=low>=0.&&(all(mask<=vec4f(-8.))||all(mask>vec4f(-8.)));
+ if sameKind&&high-low<=.04+.02*low+.002*low*low{
+  let w=vec4f((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);
+  return vec2f(1./dot(w,vec4f(1.)/max(depth,vec4f(.001))),dot(w,mask));}
+ if ownPlant>.01&&ownPlant<min(low,160.){return a;}
+ var start=.04;
+ if low>=0.{let seed=.8*low-.25;if seed>.04&&clearAboveGW(uv,seed){start=seed;}}
+ return seaMarchGW(uv,start).xy;}
+fn seaMarchGW(uv:vec2f,start:f32)->vec4f{
+let e=eyeB();let r=viewRay(uv);let t=controls[1].x;var l=start;var last=select(0.,start-.05,start>.04);var hit=false;
+ let tierNowGW=tierGW();
+ let budgetGW=select(424,select(300,220,tierNowGW>1u),tierNowGW>0u);
  let swellCeilingB=1.44+1.82*clamp(controls[6].w-1.,0.,1.2);
  let submergedGW=coastView[1355210u].w<0.;let raySignGW=select(1.,-1.,submergedGW);
  let rayInvGW=1./max(vec2f(.000001),abs(r.xz));let raySideGW=sign(r.xz);
@@ -466,10 +616,13 @@ let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.18
  let spreadOffGW=max(.98,.98+.25*floor(controls[7].y/256.)*.01);
  let maxOffGW=tideOffGW+.425*outerSizeGW*(2.18*spreadOffGW*.737+.165-.398)+.052;
  let minOffGW=tideOffGW-.425*outerSizeGW*.398-.052;
- let plantLimit=textureSampleLevel(groveView,nearestSampler,p.uv,0.).w;
- var crossingHeightGW=0.;var below=0.;var priorGap=0.;var priorY=e.y;
+ let plantLimit=textureSampleLevel(groveView,nearestSampler,uv,0.).w;
+ var roofGW=1000.;if tierNowGW>0u&&!submergedGW{roofGW=max(max(coastView[1355199u].x,coastView[1355200u].x),max(coastView[1355203u].x,coastView[1355204u].x));}
+ var crossingHeightGW=0.;var below=0.;var priorGap=0.;var priorY=e.y+r.y*last;
 
  for(var i=0;i<424;i++){
+ if i>=budgetGW{break;}
+ var growGW=1.;if tierNowGW>0u{growGW=1.+.2*f32(tierNowGW)*smoothstep(8.,60.,l)+2.*smoothstep(.6,1.,f32(i)/f32(budgetGW));}
  if plantLimit>.01&&plantLimit<160.&&l>plantLimit+.001{break;}let v=e+r*l;let deep=(v.z< -16.&&l>16.)||(l>36.&&v.z<1.);
  if deep&&v.z< -29.65&&r.z<=0.&&tileOutsideGW(v.xz,r.xz){
  let safeGapGW=select(v.y-maxOffGW,minOffGW-v.y,submergedGW);
@@ -484,6 +637,7 @@ let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.18
  let tileUV=localEyeGW+r.xz*l;var clearTileGW=false;
  if !deep&&!submergedGW&&all(tileUV>=vec2f(5.))&&all(tileUV<vec2f(27.)){
   if all(tileUV>=vec2f(8.))&&all(tileUV<vec2f(24.)){
+ if v.y>roofGW+.34{let leave=select(tileUV-vec2f(8.),vec2f(24.)-tileUV,raySideGW>vec2f(0.))*rayInvGW;let jump=min(min(leave.x,leave.y)+.00002,(v.y-roofGW-.335)*stepDownGWInv);if jump>.011{priorGap=v.y-roofGW;priorY=v.y;last=l;l+=jump;continue;}}
  let bay=vec2u(tileUV*.125);let cap=coastView[1355194u+bay.x+4u*bay.y];
  if v.y>cap.x+select(.34,.02,cap.z<.00012){let edge=(tileBiasGW-raySideGW*fract(tileUV*.125))*8.*rayInvGW;
  let jump=min(min(edge.x,edge.y)+.00002,(v.y-cap.x-select(.335,0.,cap.z<.00012))*stepDownGWInv);if jump>.011{priorGap=v.y-cap.x;priorY=v.y;last=l;l+=jump;continue;}}
@@ -514,7 +668,7 @@ let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.18
  let offshoreStep=min(4.5,.39+.052*l);
  let nearLip=smoothstep(.018,.16,max(rise,v.y-h))*(1.-smoothstep(.22,.84,h));
  let scan=mix(offshoreStep,offshoreStep*.14,nearLip);
- l+=max(scan,max(h*mix(.86,.43,nearLip),(v.y-swellCeilingB)/max(.01,-r.y)));}
+ l+=max(max(scan,h*mix(.86,.43,nearLip))*growGW,(v.y-swellCeilingB)/max(.01,-r.y));}
  else{
  let regular=max(.025+.013*l,h*.64);
  let underLip=smoothstep(-15.,-12.,v.z)*(1.-smoothstep(-5.,-2.,v.z))*(1.-smoothstep(10.,13.,l));
@@ -524,10 +678,11 @@ let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.18
  let denseB=max(crestB*budgetB,crestB*smoothstep(.12,.55,rise)*(1.-smoothstep(268.,305.,f32(i))));
  var march=mix(regular,closeStep,denseB*(1.-smoothstep(.65,1.65,h)));
  if clearTileGW&&rise<.04&&crestB<.18&&h>.005&&r.y<-.25{march=max(march,min(.11,.79*h/(.08+rise-r.y)));}
- l+=march;}
+ l+=march*growGW;}
  if l>320.||v.y>8.{break;}}
 if hit{
- for(var j=0;j<11;j++){if l-last<.00035{break;}
+ let toleranceGW=select(.00035,.00035+.00008*f32(tierNowGW)*l,tierNowGW>0u);
+ for(var j=0;j<11;j++){if l-last<toleranceGW{break;}
  var m=(last+l)*.5;
  if j<3&&priorGap>0.&&priorGap-below<1.4*(l-last){m=mix(last,l,clamp(priorGap/(priorGap-below),.15,.85));}
  let trialGW=e+r*m;let nextTopGW=highB(trialGW.xz);let gap=raySignGW*(trialGW.y-nextTopGW);if gap<0.{crossingHeightGW=nextTopGW;l=m;below=gap;}else{last=m;priorGap=gap;}}}
@@ -538,16 +693,16 @@ if hit{
 
 fn photo(p:Pixel)->vec4f{
 
- let extentGW=vec2i(textureDimensions(hitMapGW));let pixelGW=vec2i(p.uv*vec2f(extentGW));
- let recGW=textureLoad(hitMapGW,pixelGW,0);var recorded=vec4f(recGW.x,0.,0.,recGW.y);
+ let recGW=seaHitGW(p.uv);var recorded=vec4f(recGW.x,0.,0.,recGW.y);
  let hit=recorded.x>=0.;let l=recorded.x;
  let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.187,.068,-1.));
  let submergedGW=recorded.w>.5;
  let foregroundGW=textureSampleLevel(groveView,nearestSampler,p.uv,0.);
  let vignetteGW=1.-.24*dot(p.uv-.5,p.uv-.5);let glareGW=vec3f(.095,.045,.012)*pow(max(0.,dot(r,sun)),18.);
  if foregroundGW.w>.01&&foregroundGW.w<min(select(160.,l,hit),179.){return vec4f((foregroundGW.rgb+glareGW)*vignetteGW,1.);}
+ if !hit&&!submergedGW{return vec4f((skyB(r)+glareGW)*vignetteGW,1.);}
  var col=vec3f(0.);
- if !hit{col=skyB(r);if !submergedGW&&r.y>=.35{return vec4f((col+glareGW)*vignetteGW,1.);}}
+ if !hit{col=skyB(r);}
 if hit{
 let hitB=e+r*l;let q=hitB;let ptRebuiltGW=q.xz;let mixRebuiltGW=coastBlendB(ptRebuiltGW);var tileRebuiltGW=0.;if mixRebuiltGW<1.{tileRebuiltGW=washClassGW(vec2i(floor((ptRebuiltGW-gridB()+16.)*12.-.5))).w;}recorded.y=joinedB(ptRebuiltGW);recorded.z=select(mixRebuiltGW,bitcast<f32>(bitcast<u32>(mixRebuiltGW)|2147483648u),tileRebuiltGW<2.);let surfaceUV=q.xz;var baseWater=vec4f(0.);if recorded.w<= -8.{baseWater=vec4f(.093*q.z,-recorded.w-8.,0.,0.);}else{baseWater=terrainB(q.xz);}let skinB=min(.023,max(0.,baseWater.w));let b=vec4f(baseWater.x,mix(baseWater.y,max(0.,hitB.y-baseWater.x-skinB),smoothstep(.014,.085,baseWater.y)),baseWater.zw);let g=.034+.001*l+.011*max(0.,l-19.);let x=vec2f(g,0);var gradB=vec2f(heightDiffGW(q.xz,x),heightDiffGW(q.xz,x.yx));
 let joinedGW=recorded.y;let refineB=smoothstep(.025,.24,max(joinedGW,length(gradB)/(2.*g)))*smoothstep(.035,.23,b.y)*(1.-smoothstep(18.,28.,l));
@@ -561,15 +716,15 @@ var normal=normalize(vec3f(gradB.x,2.*g,gradB.y));
  let edgeMixGW=abs(recorded.z);let fluidGW=smoothstep(.008,.15,joinedGW)*(1.-edgeMixGW);
  let wallGW=fluidGW*smoothstep(.035,.37,length(gradB)/(2.*g));
  let foldGW=fluidGW;
-let light=max(0.,dot(normal,normalize(vec3f(.27,.46,-.93))));let footprintB=l*1.04/max(1.,f32(textureDimensions(hitMapGW).y));var damp=vec3f(0.);if b.y<.038{var ridge=.5;var grain=.5;if footprintB<.01{grain=.5+(foamNoise(q.xz*98.)-.5)*(1.-smoothstep(.002,.01,footprintB));}
+let light=max(0.,dot(normal,normalize(vec3f(.27,.46,-.93))));let footprintB=l*1.04/max(1.,camera.resolution.y);var damp=vec3f(0.);if b.y<.038{var ridge=.5;var grain=.5;let grainFootGW=footprintB*(1.+.4*f32(tierGW()));if grainFootGW<.01{grain=.5+(foamNoise(q.xz*98.)-.5)*(1.-smoothstep(.002,.01,grainFootGW));}
 var originalBed=0.;let sandGrid=(q.xz-gridB()+16.)*12.-.5;let bedJ=vec2i(floor(sandGrid));let bedF=fract(sandGrid);
  if all(bedJ>=vec2i(0))&&all(bedJ<vec2i(383)){let baseSandGW=mix(mix(cachedBedGW(bedJ),cachedBedGW(bedJ+vec2i(1,0)),bedF.x),mix(cachedBedGW(bedJ+vec2i(0,1)),cachedBedGW(bedJ+1),bedF.x),bedF.y);originalBed=baseSandGW.x;ridge=baseSandGW.y-1.;if footprintB<.013{ridge=mix(cloudB(q.xz*vec2f(.8,3.)+.48*sin(q.xz*2.)),ridge,smoothstep(.004,.013,footprintB));}}else{originalBed=bed(q.xz);ridge=cloudB(q.xz*vec2f(.8,3.)+.48*sin(q.xz*2.));}
 var sand=gritB(q.xz,l)*(.39+1.04*light)*(1.-.36*smoothstep(.006,.04,originalBed-b.x))*(.76+.4*ridge+.17*(grain-.5)/(1.+l*.3))*shadeB(q.xz,t)*(1.-.46*smoothstep(1.,12.,q.z-duneLineB(q.x)+cloudB(q.xz)*3.))*mix(vec3f(1.),vec3f(.66,.59,.51),b.z);if q.z>3.9&&l<17.&&b.y<.005{
  let dryB=smoothstep(6.5,13.,q.z)*(1.-b.z);let sandP=q.xz;
- var rippleB=0.;var rippleAreaB=0.;if l<14.{rippleB=sin(35.*sandP.y+11.*sandP.x+5.*cloudB(sandP*.94)+1.7*sin(sandP.x*2.9+sandP.y*1.4));
- rippleAreaB=smoothstep(.36,.72,cloudB(sandP*.41))*(1.-smoothstep(5.,14.,l));}
+ var rippleB=0.;var rippleAreaB=0.;let dryReachGW=select(14.,select(11.,8.,tierGW()>1u),tierGW()>0u);if l<dryReachGW{rippleB=sin(35.*sandP.y+11.*sandP.x+5.*cloudB(sandP*.94)+1.7*sin(sandP.x*2.9+sandP.y*1.4));
+ rippleAreaB=smoothstep(.36,.72,cloudB(sandP*.41))*(1.-select(smoothstep(5.,14.,l),smoothstep(.45*dryReachGW,dryReachGW,l),tierGW()>0u));}
  sand*=mix(vec3f(1.),vec3f(1.23,1.31,1.38)*(1.+rippleAreaB*(.082*rippleB-.048*rippleB*rippleB)),dryB);
- }if l<10.&&q.y>.22&&b.y<.008{
+ }let shellReachGW=select(10.,8.,tierGW()>1u);if l<shellReachGW&&q.y>.22&&b.y<.008{
 let cell=floor(q.xz*6.);let seed=diceLL(cell);let density=.065+.32*exp(-64.*(q.y-.52)*(q.y-.52));
 if seed<density{
 let spin=6.28*diceLL(cell+32.);let rot=vec2f(cos(spin),sin(spin));let sv=fract(q.xz*6.)-.5+.29*(vec2f(diceLL(cell-3.),diceLL(cell+6.))-.5);
@@ -578,7 +733,7 @@ let radius=length(shellP);let lip=smoothstep(.65,1.,radius);
 let nacre=mix(vec3f(.24,.106,.061),vec3f(.97,.79,.56),diceLL(cell+10.));
 let rib=.9+.13*cos(16.*atan2(shellP.y,1.+shellP.x));
 sand*=1.-.54*(1.-smoothstep(.6,1.34,length(shellP-vec2f(-rot.y,rot.x)*.42)));
-sand=mix(sand,nacre*rib*(1.-.43*lip)*(.9-.38*dot(shellP,vec2f(rot.y,rot.x))), (1.-smoothstep(.75,1.1,radius))*(1.-smoothstep(6.,10.,l)));}}
+sand=mix(sand,nacre*rib*(1.-.43*lip)*(.9-.38*dot(shellP,vec2f(rot.y,rot.x))), (1.-smoothstep(.75,1.1,radius))*(1.-select(smoothstep(6.,10.,l),smoothstep(5.,8.,l),tierGW()>1u)));}}
 let film=smoothstep(.6,1.,b.z)*(.64+.36*ridge);let sheetN=normalize(mix(normal,vec3f(0.,1.,0.),.18*film)+vec3f(grain-.5,0.,ridge-.5)*.092);
 damp=sand;if film>0.{let mirror=reflect(r,sheetN);let glint=max(0.,dot(mirror,sun));damp=mix(sand,skyB(mirror),film*(.012+.16*pow(1.-saturate(dot(-r,sheetN)),4.)))+vec3f(1.,.49,.18)*film*(.045*pow(glint,36.)+.18*pow(glint,320.));}col=damp;}
 
@@ -597,7 +752,7 @@ damp=sand;if film>0.{let mirror=reflect(r,sheetN);let glint=max(0.,dot(mirror,su
 
  let heatB=sampledB.boil;
  var lifeB=0.;
- if heatB>.0001{for(var i=0;i<sampledB.countGW;i++){
+ if heatB>.0001&&(fluidGW>0.||wallB>0.||(supportFilmGW&&(b.w>0.||max(localFilmGW.y,localFilmGW.z)>0.))){for(var i=0;i<sampledB.countGW;i++){
  let w=sampledB.slots[i].z;if w<.0001{continue;}
  lifeB+=w*(evolvingB((surfaceUV-sampledB.slots[i].xy)*18.6,broadPhaseGW*1.22)-.5);}}
  let fineKeep=1.;
@@ -620,7 +775,7 @@ let glintGainGW=floor(controls[7].w*.001)*.001;
 let riseLensGW=exposedLensGW*glintGainGW;
 if radialGW<15.9{lensFaceGW=lensB(u,exposedLensGW*step(.001,riseLensGW));}let bendGW=lensFaceGW.xy;
 var alongFaceGW=vec3f(0.);var wrinkleGW=vec2f(0.);if riseLensGW>.001{alongFaceGW=normalize(vec3f(0.,normal.z+.00001,-normal.y)+vec3f(0.,.00001,0.));
-wrinkleGW=clamp(2.45*bendGW+.33*creaseB*(controls[7].w%1000.)*.01,vec2f(-.22),vec2f(.22));}var fineSea=vec2f(0.);if l<17.&&radialGW<16.{fineSea=shortSea(u,t,b.y,footprintB/max(.32,-r.y),bendGW)*(1.-smoothstep(11.,17.,l));}
+wrinkleGW=clamp(2.45*bendGW+.33*creaseB*(controls[7].w%1000.)*.01,vec2f(-.22),vec2f(.22));}var fineSea=vec2f(0.);let fineReachGW=select(17.,select(14.,10.,tierGW()>1u),tierGW()>0u);if l<fineReachGW&&radialGW<16.{fineSea=shortSea(u,t,b.y,footprintB*(1.+.2*f32(tierGW()))/max(.32,-r.y),bendGW)*(1.-select(smoothstep(11.,17.,l),smoothstep(.6*fineReachGW,fineReachGW,l),tierGW()>0u));}
 
 let shelterB=max(.76*b.w/(.016+max(0.,b.w)),.88*smoothstep(.0014,.009,b.w));
 fineSea*=1.-.95*shelterB;
@@ -753,7 +908,7 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  let massB=gas.y+gas.z;
  let scumB=smoothstep(.00012,.00047,oldMassB)*smoothstep(.2,.36,b.z);
  let fringeB=max(smoothstep(.001,.004,baseWater.y),scumB);
- if fringeB>0.{
+ if fringeB>0.&&(scumB>0.||baseWater.y>.003){
 
  let seaHeight=hitB.y-(.25*cos(6.2831853*t/96.)-.055);
 
@@ -816,12 +971,16 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  let unresolvedGW=smoothstep(.008,.048,areaGW);
  let poreEdge=mix(.049,.147,smoothstep(.004,.029,areaGW));
  var cells=0.;var filmBank=0.;var poreCoverageB=0.;
+ var farFoamGW=0.;var detailGW=1.;
+ if tierGW()==1u{farFoamGW=smoothstep(.4,.75,unresolvedGW);detailGW=1.-smoothstep(22.,34.,l);}
+ if tierGW()>1u{farFoamGW=max(smoothstep(.05,.35,unresolvedGW),smoothstep(5.,9.,l));detailGW=1.-smoothstep(12.,20.,l);}
+ let axesGW=select(2,1,farFoamGW>=1.);var cellsFirstGW=0.;
  let basisGW=mat3x3f(.36,.48,-.8,-.8,.6,0.,.48,.64,.6);let halfShadowGW=poreProjectGW(basisGW*vec3f(.064,-.192,0.));
  var banksB=vec4f(0.);var depthsB=vec3f(0.);var shadeB1=vec3f(0.);
  let turnWideGW=vec2f(cos(broadPhaseGW),sin(broadPhaseGW));let turnFineGW=vec2f(cos(phaseB),sin(phaseB));
  let deepTurnB=vec2f(cos(.83*phaseB),sin(.83*phaseB));
  let rotB=mat2x2f(.932327,-.361615,.361615,.932327);
- let capPxGW=max(.025,20.*l/max(1.,f32(textureDimensions(hitMapGW).y)));
+ let capPxGW=max(.025,20.*l/max(1.,camera.resolution.y));
  let hotB=max(lipAir*smoothstep(.002,.014,massB),max(capFilm,max(.72*riderB,narrowB*smoothstep(.004,.023,amount))));
  let fizzB=max(hotB,max(whiteB,smoothstep(.002,.015,visibleFilmB)));
  var capsB=vec4f(0.);
@@ -834,36 +993,43 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
 
  let midStrand=poreProjectGW(vec3f(patch_,filmHeight)*(58.*1.21));let midPore=poreProjectGW(vec3f(poreCentreGW,filmHeight)*(53.*1.21));
 
- for(var axis=0;axis<2;axis++){
+ for(var axis=0;axis<axesGW;axis++){
  let sa=select(strandA0,strandA1,axis==1);let ca=select(poreA0,poreA1,axis==1);
- let strandsAA=vec2f(.5)+.62*porePairGW(midStrand,sa,turnWideGW);
- let cellsAA=vec2f(.5)+.62*porePairGW(midPore,ca,turnFineGW);
+ var strandsAA=vec2f(.5);var cellsAA=vec2f(.5);
+ if detailGW>0.{
+  strandsAA+=.62*detailGW*porePairGW(midStrand,sa,turnWideGW);
+  cellsAA+=.62*detailGW*porePairGW(midPore,ca,turnFineGW);}
+ if axis==0{cellsFirstGW+=.25*wt*(cellsAA.x+cellsAA.y);}
  let bankPair=varianceB*((cellsAA-.5)*(.67+.24*heatB)+.315*(strandsAA-.5));
  banksB[2*axis]+=bankPair.x;banksB[2*axis+1]+=bankPair.y;
  cells+=.25*wt*(cellsAA.x+cellsAA.y);}
  }
+ if farFoamGW>0.{banksB=vec4f(banksB.xy,mix(banksB.zw,banksB.xy,farFoamGW));cells=mix(cells,2.*cellsFirstGW,farFoamGW);}
  let bankAA=mix(banksB,vec4f(dot(banksB,vec4f(.25))),.55*unresolvedGW)+baseBankB+.45*heatB*lifeB;
  filmBank=dot(bankAA,vec4f(.25));
  poreCoverageB=dot(smoothstep(vec4f(.023-poreEdge),vec4f(.023+poreEdge),bankAA),vec4f(.25));
  let faceCarry=smoothstep(.08,.72,capFilm)*smoothstep(.04,.3,gradB.y/(2.*g));
  let coverage=poreCoverageB*mix(.84+.09*faceCarry,1.,fineKeep)*mix(.69,1.,max(narrowB,whiteB))*(1.-smoothstep(25.,47.,l));
 
+ let bubbleReachGW=select(13.,9.,tierGW()>1u);let layersTracedGW=select(3,2,tierGW()>1u&&farFoamGW>=1.);
  if coverage>0.&&path>0.&&lipFilmB>0.&&max(scumB,baseWater.y-.003)>0.{
  let depthStepGW=poreProjectGW(basisGW*(r.xzy*(path*64.)+vec3f(1.2,-.9,0.)))/3.;
  let centreShiftGW=halfShadowGW+.5*depthStepGW;
  for(var frame=0;frame<sampledB.countGW;frame++){
  let wt=sampledB.slots[frame].z;if wt<.0001{continue;}
  let patch_=hitB.xz-sampledB.slots[frame].xy;let varianceB=wt*sampledB.gain*(1.-.42*unresolvedGW);
- if l<13. && fizzB>0.{
+ if l<bubbleReachGW && fizzB>0.{
 
  let cap=filmB(rotB*patch_*27.,filmHeight*27.,fill,gas.w,fizzB,phaseB,capPxGW*1.421);
  capsB+=wt*cap;}
 
  let originGW=poreProjectGW(basisGW*(vec3f(patch_,filmHeight)*64.))+centreShiftGW;
- for(var h=0;h<3;h++){
- let paired=.62*varianceB*porePairGW(originGW+f32(h)*depthStepGW,halfShadowGW,deepTurnB);
- depthsB[h]+=paired.y;shadeB1[h]+=paired.x;}}
+ if detailGW>0.{for(var h=0;h<layersTracedGW;h++){
+ let paired=.62*detailGW*varianceB*porePairGW(originGW+f32(h)*depthStepGW,halfShadowGW,deepTurnB);
+ depthsB[h]+=paired.y;shadeB1[h]+=paired.x;}}}
+ if layersTracedGW<3{depthsB.z=depthsB.y;shadeB1.z=shadeB1.y;}
 }
+ if coverage>0.{
  let thickness=mix(.32,1.43,smoothstep(-.13,.33,filmBank));
 
  var tau=0.;var litTau=0.;let layers=3;
@@ -875,8 +1041,8 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  litTau+=stepDepth*exp(-1.25*occlusion*z-.38*tau);tau+=stepDepth;}
 
  var bubble=vec4f(0.);
- if l<13. && fizzB>0.{
- let nearFizz=(1.-smoothstep(4.,13.,l))*fizzB;
+ if l<bubbleReachGW && fizzB>0.{
+ let nearFizz=(1.-select(smoothstep(4.,13.,l),smoothstep(3.,9.,l),tierGW()>1u))*fizzB;
  bubble=capsB*nearFizz*(1.-.56*unresolvedGW);
  }
 
@@ -888,7 +1054,7 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  let milk=cloudShade*mix(vec3f(.16,.315,.36),vec3f(.975,.939,.882),saturate(.04+light*.36+litTau/max(.001,tau)*.61+cells*.17));
  let sparkle=(bubble.y*.31+bubble.z*.53)*vec3f(1.,.94,.81);
  col=mix(col,milk*vec3f(1.31,1.27,1.24)*(.76+.34*cells- .64*saturate(bubble.x))+sparkle,opacity);
- col+=lipFilmB*fringeB*vec3f(1.,.95,.83)*fizzB*coverage*(.38*bubble.z+.15*bubble.y);
+ col+=lipFilmB*fringeB*vec3f(1.,.95,.83)*fizzB*coverage*(.38*bubble.z+.15*bubble.y);}
 ;}
  }
 

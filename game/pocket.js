@@ -1,4 +1,4 @@
-export const textures={phoneDistanceGW:{format:"r16float",size:.5},phoneTopGW:{format:'r16float',size:[833,833]}}
+export const textures={phoneDistanceGW:{format:"r16float",size:.5,scale:[1,1,.707]},phoneTopGW:{format:'r16float',size:[833,833]}}
 export const shader=`
 fn phoneRangeGW(a:vec2f)->vec2f{
  return a*.0625+max(a-256.,vec2f(0.))*.1875+max(a-320.,vec2f(0.))*.75+max(a-352.,vec2f(0.))*1.5;
@@ -26,13 +26,14 @@ fn pocketRayGW(p:Pixel)->vec4f{
  let origin=e.xz-gridB();let plant=textureSampleLevel(groveView,nearestSampler,p.uv,0.).w;
  let limit=select(210.,plant+.01,plant>.01&&plant<160.);
  var lo=0.;var hi=0.;var d=.035;var aboveGap=0.;var belowGap=0.;
- for(var n=0;n<156;n++){
+ let stepsGW=select(156,112,tierGW()>1u);let farStepGW=select(.004,.006,tierGW()>1u);
+ for(var n=0;n<stepsGW;n++){
  let y=e.y+d*r.y;
  if d>limit||(!under&&r.y>0.&&y>9.){break;}
  let gap=s*(y-phoneLevelGW(origin+d*r.xz));
  if gap<0.{hi=d;belowGap=gap;}else{lo=d;aboveGap=gap;}
  if hi>0.{if hi-lo<.001{break;}let frac=clamp(aboveGap/max(.000001,aboveGap-belowGap),.18,.82);d=mix(lo,hi,frac);}else{
- d+=clamp(.58*gap,.034+.004*d,.24+.035*d);}
+ d+=clamp(.58*gap,.034+farStepGW*d,.24+.035*d);}
  }
  return vec4f(select(-1.,hi,hi>0.),f32(under),0.,0.);}
 fn pocketLightGW(p:Pixel)->vec4f{
@@ -47,6 +48,7 @@ fn pocketLightGW(p:Pixel)->vec4f{
  if tree.w>.01&&tree.w<min(179.,select(d,160.,d<0.)){return vec4f(tree.rgb*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
 
  var sky=vec3f(0.);if d<=0.||d>30.{sky=skyB(r);}var rgb=sky;
+ if d<=0.&&coastView[1355210u].w>=0.{return vec4f(sky*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
  if d>0.{
  let q=eyeB()+r*d;let u=q.xz;let b=terrainB(u);let g=.04+.002*d;
  var norm=vec3f(0.);
