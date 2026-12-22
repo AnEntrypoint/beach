@@ -79,7 +79,7 @@ export function watchPointer(surface) {
   };
   surface.addEventListener('contextmenu', event => event.preventDefault());
   surface.addEventListener('pointerdown', event => {
-    surface.setPointerCapture(event.pointerId);
+    if (document.pointerLockElement !== surface) surface.setPointerCapture(event.pointerId);
     const touch = event.pointerType === 'touch';
     if (touch) pointer.touch = true;
     if (!touch && look?.locked && document.pointerLockElement !== surface) surface.requestPointerLock()?.catch?.(() => {});
