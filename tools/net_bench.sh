@@ -27,6 +27,6 @@ rate dl down; rate ul up
 summ lg.txt loaded-router; summ lc.txt loaded-cloudflare
 probe "$gw" 150 r.txt; summ r.txt recovery-router
 for h in relay.damus.io relay.primal.net nos.lol relay.snort.social offchain.pub nostr.wine; do
-for i in 1 2 3; do curl -s -o /dev/null -A generic --max-time 10 --http1.1 -w "$h tcp %{time_connect} tls %{time_appconnect} upgrade %{time_starttransfer} code %{http_code}\n" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" "https://$h/"; done
+for i in 1 2 3; do curl -s -o /dev/null -A generic --max-time 10 --http1.1 -w "$h tcp %{time_connect} tls %{time_appconnect} upgrade %{time_starttransfer} code %{http_code}\n" -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: $(head -c 16 /dev/urandom | base64)" "https://$h/"; done
 done
 rm -rf "$work"
