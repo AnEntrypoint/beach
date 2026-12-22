@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="Sculpt a tropical shore and let the tide reshape it.">
+<title>Glasswater</title>
+<link rel="icon" href="data:,">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #12373b; font-family: system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; }
+button { margin: 0; padding: 0; cursor: pointer; touch-action: none; }
+#notice { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #ffedc2; text-align: center; font-size: 1.1rem; pointer-events: none; text-shadow: 0 1px 4px #000; }
+#notice[hidden], #stick[hidden] { display: none; }
+#stick { position: fixed; left: calc(env(safe-area-inset-left) + 24px); bottom: calc(env(safe-area-inset-bottom) + 24px); width: 112px; height: 112px; border-radius: 50%; border: 2px solid #ffffff66; background: #12373b55; display: flex; align-items: center; justify-content: center; }
+#stick div { width: 46px; height: 46px; border-radius: 50%; background: #ffedc2cc; }
+</style>
+<script type="importmap">{ "imports": { "lib/sound/core": "./runtime/sound.js" } }</script>
+</head>
+<body>
+<canvas id="screen" aria-label="Glasswater beach"></canvas>
+<div id="boxes"></div>
+<div id="stick" hidden><div></div></div>
+<div id="notice" role="status">Loading…</div>
+<script type="module" src="./runtime/main.js"></script>
+</body>
+</html>

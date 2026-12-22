@@ -1,0 +1,247 @@
+import { library, closure } from './link.js';
+
+const SAMPLERS = {
+  linearSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 },
+  repeatSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4, addressModeU: 'repeat', addressModeV: 'repeat' },
+  nearestSampler: {},
+};
+
+const FULLSCREEN = 'struct Cover_{@builtin(position) at:vec4f,@location(0) uv:vec2f}\n'
+  + '@vertex fn vertex_(@builtin(vertex_index) v:u32)->Cover_{let p=vec2f(f32((v<<1u)&2u),f32(v&2u))*2.-1.;return Cover_(vec4f(p,0.,1.),p*vec2f(.5,-.5)+.5);}\n';
+
+const FINITE = 'fn finite_(c:vec4f)->vec4f{return select(clamp(c,vec4f(-65504.),vec4f(65504.)),vec4f(),(bitcast<vec4u>(c)&vec4u(0x7fffffffu))>vec4u(0x7f800000u));}\n';
+
+const ENCODE = 'fn encode_(c:vec4f)->vec4f{let l=clamp(c.rgb,vec3f(0.),vec3f(1.));return vec4f(select(1.055*pow(l,vec3f(1./2.4))-.055,l*12.92,l<=vec3f(.0031308)),1.);}\n';
+
+export async function createDevice() {
+  if (!navigator.gpu) throw new Error('This browser has no WebGPU. Try a current Chrome, Edge or Safari.');
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('WebGPU is present but no graphics adapter is available.');
+  const wanted = ['maxStorageBuffersPerShaderStage', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX'];
+  return adapter.requestDevice({ requiredLimits: Object.fromEntries(wanted.map(k => [k, adapter.limits[k]])) });
+}
+
+function mipmapper(device) {
+  const module = device.createShaderModule({ code: FULLSCREEN + '@group(0) @binding(0) var s:sampler;@group(0) @binding(1) var t:texture_2d<f32>;@fragment fn fragment_(x:Cover_)->@location(0) vec4f{return textureSample(t,s,x.uv);}' });
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const pipelines = new Map();
+  return texture => {
+    if (!pipelines.has(texture.format)) pipelines.set(texture.format, device.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: texture.format }] } }));
+    const pipeline = pipelines.get(texture.format);
+    const encoder = device.createCommandEncoder();
+    for (let level = 1; level < texture.mipLevelCount; level++) {
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: sampler }, { binding: 1, resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) }] }));
+      pass.draw(3);
+      pass.end();
+    }
+    device.queue.submit([encoder.finish()]);
+  };
+}
+
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress }) {
+  const sources = modules.map(m => m.shader).filter(Boolean);
+  const bufferSpecs = Object.assign({}, ...modules.map(m => m.buffers));
+  const textureSpecs = Object.assign({}, ...modules.map(m => m.textures));
+  const decls = library(sources);
+  const targets = new Set(passes.map(p => p.target).filter(t => t in bufferSpecs));
+  const buffers = new Map(), byArray = new Map(), images = new Map(), screens = new Map();
+  const samplers = Object.fromEntries(Object.entries(SAMPLERS).map(([k, v]) => [k, device.createSampler(v)]));
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+
+  for (const [name, spec] of Object.entries(bufferSpecs)) {
+    const array = typeof spec === 'function' ? null : spec;
+    const size = Math.ceil((array ? array.byteLength : spec(1)) / 16) * 16;
+    const make = () => device.createBuffer({ label: name, size, usage });
+    const entry = { copies: targets.has(name) ? [make(), make()] : [make()], current: 0, count: size / 16 };
+    if (array) {
+      byArray.set(array, entry);
+      for (const copy of entry.copies) device.queue.writeBuffer(copy, 0, array.buffer, array.byteOffset, array.byteLength);
+    }
+    buffers.set(name, entry);
+  }
+
+  const mips = mipmapper(device);
+  await Promise.all(Object.entries(textureSpecs).filter(([, s]) => s.source).map(async ([name, spec]) => {
+    const bitmap = await createImageBitmap(await (await asset(spec.source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const texture = device.createTexture({
+      label: name, size: [bitmap.width, bitmap.height], format: spec.format ?? 'rgba8unorm-srgb',
+      mipLevelCount: 1 + Math.floor(Math.log2(Math.max(bitmap.width, bitmap.height))),
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
+    mips(texture);
+    images.set(name, texture.createView());
+  }));
+
+  const screenSpecs = Object.fromEntries(Object.entries(textureSpecs).filter(([, s]) => !s.source));
+  const formatOf = name => name === 'surface' ? canvasFormat : screenSpecs[name].format;
+  const camera = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const externals = new Set([...Object.keys(textureSpecs), ...Object.keys(SAMPLERS), 'camera']);
+
+  async function build(pass) {
+    const name = pass.shader, entry = decls.get(name);
+    if (!entry) throw new Error('no shader function ' + name);
+    const render = pass.target === 'surface' || pass.target in screenSpecs;
+    const target = !render && pass.target ? pass.target : null;
+    const visible = new Set(externals);
+    visible.delete(pass.target);
+    const { body, outside } = closure(decls, target ? [name, target] : [name], visible);
+    const stage = render ? GPUShaderStage.FRAGMENT : GPUShaderStage.COMPUTE;
+    const layout = [], resources = [];
+    let code = 'diagnostic(off,derivative_uniformity);\n';
+    const bind = (declaration, shape, resource) => {
+      const binding = layout.length;
+      layout.push({ binding, visibility: stage, ...shape });
+      resources.push(resource);
+      code += '@group(0) @binding(' + binding + ') ' + declaration + ';\n';
+    };
+    const storage = (variable, access, type, buffer, offset) => bind('var<storage,' + access + '> ' + variable + ':' + type,
+      { buffer: { type: access === 'read' ? 'read-only-storage' : 'storage' } },
+      () => ({ buffer: buffer.copies[(buffer.current + offset) % buffer.copies.length] }));
+
+    for (const decl of body) {
+      if (decl.storage) {
+        const buffer = buffers.get(decl.name);
+        if (!buffer) throw new Error('no buffer for ' + decl.name);
+        storage(decl.name, decl.storage.access, decl.storage.type, buffer, 0);
+      } else code += decl.text + '\n';
+    }
+    for (const used of outside) {
+      if (used === 'camera') {
+        code += 'struct Camera_{resolution:vec2f}\n';
+        bind('var<uniform> camera:Camera_', { buffer: {} }, () => ({ buffer: camera }));
+      } else if (used in samplers) {
+        bind('var ' + used + ':sampler', { sampler: {} }, () => samplers[used]);
+      } else {
+        bind('var ' + used + ':texture_2d<f32>', { texture: {} }, () => images.get(used) ?? screens.get(used).view);
+      }
+    }
+
+    let pipeline, count = 0, group = entry.compute || 64, uniform = null;
+    if (render) {
+      const surface = pass.target === 'surface';
+      code += 'struct Pixel{px:vec2u,uv:vec2f,layer:u32,level:u32}\n' + FULLSCREEN + (surface ? ENCODE : FINITE)
+        + '@fragment fn fragment_(x:Cover_)->@location(0) vec4f{return ' + (surface ? 'encode_' : 'finite_') + '(' + name + '(Pixel(vec2u(x.at.xy),x.uv,0u,0u)));}\n';
+    } else if (!entry.compute) {
+      uniform = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      code += 'struct Pass_{count:u32,dt:f32}\n';
+      bind('var<uniform> pass_:Pass_', { buffer: {} }, () => ({ buffer: uniform }));
+      let call = name + '(i)';
+      if (target) {
+        const buffer = buffers.get(target);
+        storage('next_', 'read_write', decls.get(target).storage.type, buffer, 1);
+        count = buffer.count;
+        call = 'next_[i]=' + name + '(' + target + '[i],i,pass_.dt)';
+      } else count = pass.count;
+      code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){let i=g.x;if i>=pass_.count{return;}' + call + ';}\n';
+    } else count = pass.count;
+
+    const bindLayout = device.createBindGroupLayout({ entries: layout });
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindLayout] });
+    const module = device.createShaderModule({ label: name, code });
+    try {
+      pipeline = render
+        ? await device.createRenderPipelineAsync({ label: name, layout: pipelineLayout, vertex: { module, entryPoint: 'vertex_' }, fragment: { module, entryPoint: 'fragment_', targets: [{ format: formatOf(pass.target) }] } })
+        : await device.createComputePipelineAsync({ label: name, layout: pipelineLayout, compute: { module, entryPoint: entry.compute ? name : 'main_' } });
+    } catch (error) {
+      const info = await module.getCompilationInfo();
+      const lines = code.split('\n');
+      throw new Error(name + ': ' + (info.messages.filter(m => m.type === 'error').map(m => m.message.split('\n')[0] + ' @' + m.linePos + ' [[' + lines[m.lineNum - 1] + ']]').join('; ') || error.message));
+    }
+
+    const cache = new Map();
+    const bindGroup = () => {
+      const key = body.map(d => d.storage ? buffers.get(d.name).current : '').join('') + (target ? 't' + buffers.get(target).current : '');
+      if (!cache.has(key)) cache.set(key, device.createBindGroup({ layout: bindLayout, entries: resources.map((make, binding) => ({ binding, resource: make() })) }));
+      return cache.get(key);
+    };
+    return { name, render, target, targetName: pass.target, pipeline, bindGroup, cache, uniform, count, groups: Math.ceil(count / group) };
+  }
+
+  let built = 0;
+  const results = await Promise.allSettled(passes.filter(p => p.target !== 'display').map(async pass => {
+    const step = await build(pass);
+    progress(++built, passes.length - 1);
+    return step;
+  }));
+  const failed = results.filter(r => r.status === 'rejected').map(r => r.reason.message);
+  if (failed.length) throw new Error(failed.join('\n'));
+  const steps = results.map(r => r.value);
+
+  const uniformData = new ArrayBuffer(16);
+  const asCount = new Uint32Array(uniformData), asTime = new Float32Array(uniformData);
+  let size = [0, 0];
+
+  function resize(width, height) {
+    if (width === size[0] && height === size[1]) return;
+    size = [width, height];
+    for (const screen of screens.values()) screen.texture.destroy();
+    for (const [name, spec] of Object.entries(screenSpecs)) {
+      const extent = Array.isArray(spec.size) ? spec.size : [Math.max(1, Math.round(width * spec.size)), Math.max(1, Math.round(height * spec.size))];
+      const texture = device.createTexture({ label: name, size: extent, format: spec.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
+      screens.set(name, { texture, view: texture.createView() });
+    }
+    for (const step of steps) step.cache.clear();
+    device.queue.writeBuffer(camera, 0, new Float32Array([width, height, 0, 0]));
+  }
+
+  function frame(dt, output, skip) {
+    const encoder = device.createCommandEncoder();
+    let compute = null;
+    const close = () => { compute?.end(); compute = null; };
+    for (const step of steps) {
+      if (skip.has(step.name)) continue;
+      if (step.render) {
+        close();
+        const view = step.targetName === 'surface' ? output : screens.get(step.targetName).view;
+        const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] });
+        pass.setPipeline(step.pipeline);
+        pass.setBindGroup(0, step.bindGroup());
+        pass.draw(3);
+        pass.end();
+        continue;
+      }
+      if (step.uniform) {
+        asCount[0] = step.count;
+        asTime[1] = dt;
+        device.queue.writeBuffer(step.uniform, 0, uniformData);
+      }
+      compute ??= encoder.beginComputePass();
+      compute.setPipeline(step.pipeline);
+      compute.setBindGroup(0, step.bindGroup());
+      compute.dispatchWorkgroups(step.groups);
+      if (step.target) buffers.get(step.target).current ^= 1;
+    }
+    close();
+    device.queue.submit([encoder.finish()]);
+  }
+
+  const find = array => {
+    const entry = byArray.get(array);
+    if (!entry) throw new Error('array is not one of the buffers');
+    return entry;
+  };
+
+  const api = {
+    writeBuffer(array, offset = 0, length = array.length - offset) {
+      const entry = find(array);
+      for (const copy of entry.copies) device.queue.writeBuffer(copy, offset * array.BYTES_PER_ELEMENT, array.buffer, array.byteOffset + offset * array.BYTES_PER_ELEMENT, length * array.BYTES_PER_ELEMENT);
+    },
+    async readBuffer(array) {
+      const entry = find(array);
+      const staging = device.createBuffer({ size: Math.ceil(array.byteLength / 4) * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(entry.copies[entry.current], 0, staging, 0, staging.size);
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(new Uint8Array(staging.getMappedRange(), 0, array.byteLength));
+      staging.destroy();
+      return array;
+    },
+    features: device.features,
+  };
+
+  return { frame, resize, api };
+}
