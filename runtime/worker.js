@@ -35,7 +35,7 @@ const handlers = {
   },
   async settle() {
     await renderer.settled();
-    postMessage({ type: 'settled', timings: renderer.timings() });
+    postMessage({ type: 'settled', timings: renderer.timings(), memory: renderer.memory() });
   },
 };
 

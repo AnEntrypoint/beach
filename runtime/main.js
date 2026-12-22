@@ -113,7 +113,8 @@ async function start() {
     report?.(now, width, height, machine.timings);
     if (++frames === 2) say('');
     document.body.dataset.frames = frames;
-    if (frames === bench?.frames) machine.settled().then(() => { document.body.dataset.bench = JSON.stringify(Object.fromEntries(machine.timings())); });
+    if (frames === bench?.frames) machine.settled().then(() => { document.body.dataset.memory = machine.memory();
+      document.body.dataset.bench = JSON.stringify(Object.fromEntries(machine.timings())); });
     else requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);

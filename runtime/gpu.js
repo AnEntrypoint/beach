@@ -56,8 +56,10 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   const textureSpecs = Object.assign({}, ...modules.map(m => m.textures));
   const decls = library(sources);
   for (const module of modules) {
-    for (const [name, variant] of Object.entries(module.variants ?? {})) {
-      if (device.features.has(variant.needs)) decls.set(name, { ...library([variant.shader]).get(name), needs: variant.needs });
+    for (const variant of Object.values(module.variants ?? {})) {
+      if (variant.needs && !device.features.has(variant.needs)) continue;
+      if (variant.tiers && !variant.tiers.includes(tier)) continue;
+      for (const [name, decl] of library([variant.shader])) decls.set(name, { ...decl, needs: variant.needs });
     }
   }
   decls.set('tierGW', library(['fn tierGW()->u32{return ' + tier + 'u;}']).get('tierGW'));
@@ -82,11 +84,15 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   }
 
   const mips = mipmapper(device);
+  const loadedTextures = [];
   const uploadCompressed = async (name, spec) => {
     if (tier === 0 || !spec.compressed || !supportsCompressed(device)) return false;
     const path = small && spec.compressed.small ? spec.compressed.small : spec.compressed.source;
     const texture = await loadCompressed(device, new URL('../game/' + path, import.meta.url)).catch(error => console.error(error));
-    if (texture) images.set(name, texture.createView());
+    if (texture) {
+      images.set(name, texture.createView());
+      loadedTextures.push(texture);
+    }
     return Boolean(texture);
   };
   const upload = async (name, spec) => {
@@ -101,6 +107,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
     mips(texture);
     images.set(name, texture.createView());
+    loadedTextures.push(texture);
   };
   const pictures = Object.entries(textureSpecs).filter(([, s]) => s.source);
   const streamed = pictures.filter(([, spec]) => spec.later && !eager);
@@ -306,5 +313,20 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     return bytes;
   }
 
-  return { frame, resize, write, read, features: [...device.features], timings: () => timer?.timings() ?? new Map() };
+  const bytesPerTexel = { r16float: 2, rg16float: 4, rgba16float: 8, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4 };
+  function memory() {
+    let bytes = 0;
+    for (const entry of buffers.values()) bytes += entry.size * entry.copies.length;
+    for (const [name, spec] of Object.entries(screenSpecs)) {
+      const screen = screens.get(name);
+      if (screen) bytes += screen.texture.width * screen.texture.height * bytesPerTexel[spec.format];
+    }
+    for (const texture of loadedTextures) {
+      const block = texture.format.startsWith('bc') || texture.format.startsWith('astc') ? 1 : bytesPerTexel[texture.format];
+      bytes += texture.width * texture.height * block * 4 / 3;
+    }
+    return Math.round(bytes);
+  }
+
+  return { frame, resize, write, read, memory, features: [...device.features], timings: () => timer?.timings() ?? new Map() };
 }

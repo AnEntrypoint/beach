@@ -13,7 +13,7 @@ export async function connectWorker(canvas) {
   }
   return ({ canvas: _, modules, progress, lost, ...config }) => new Promise((resolve, reject) => {
     const reads = new Map();
-    let pending = 0, lastRead = 0, timings = new Map(), settle = () => {};
+    let pending = 0, lastRead = 0, timings = new Map(), memory = 0, settle = () => {};
     const machine = {
       busy: () => pending >= IN_FLIGHT,
       render(frame) {
@@ -30,6 +30,7 @@ export async function connectWorker(canvas) {
         worker.postMessage({ type: 'settle' });
       }),
       timings: () => timings,
+      memory: () => memory,
     };
     const events = {
       progress: data => progress(data.done, data.total),
@@ -45,6 +46,7 @@ export async function connectWorker(canvas) {
       },
       settled: data => {
         timings = data.timings;
+        memory = data.memory;
         settle();
       },
       failed: data => {
