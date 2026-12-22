@@ -446,7 +446,6 @@ fn jetColumnGW(v:vec3f)->vec4f{
 fn waterGapB(v:vec3f)->f32{return v.y-highB(v.xz);}
 
 fn tileOutsideGW(p:vec2f,d:vec2f)->bool{let delta=p-gridB();return any((abs(delta)>=vec2f(15.75))&(delta*d>=vec2f(0.)));}
-var<storage,read_write> rayAuditGW:array<u32>;
 fn traceSeaGW(p:Pixel)->vec4f{
 
  if controls[10].z>.5{return vec4f(0.);}
@@ -470,8 +469,8 @@ let e=eyeB();let r=viewRay(p.uv);let t=controls[1].x;let sun=normalize(vec3f(.18
  let plantLimit=textureSampleLevel(groveView,nearestSampler,p.uv,0.).w;
  var crossingHeightGW=0.;var below=0.;var priorGap=0.;var priorY=e.y;
 
- var visitsGW=0u;for(var i=0;i<424;i++){
- visitsGW=u32(i)+1u;if plantLimit>.01&&plantLimit<160.&&l>plantLimit+.001{break;}let v=e+r*l;let deep=(v.z< -16.&&l>16.)||(l>36.&&v.z<1.);
+ for(var i=0;i<424;i++){
+ if plantLimit>.01&&plantLimit<160.&&l>plantLimit+.001{break;}let v=e+r*l;let deep=(v.z< -16.&&l>16.)||(l>36.&&v.z<1.);
  if deep&&v.z< -29.65&&r.z<=0.&&tileOutsideGW(v.xz,r.xz){
  let safeGapGW=select(v.y-maxOffGW,minOffGW-v.y,submergedGW);
  if safeGapGW>0.{let toward=-raySignGW*r.y;if toward<=0.{break;}
@@ -532,15 +531,12 @@ if hit{
  var m=(last+l)*.5;
  if j<3&&priorGap>0.&&priorGap-below<1.4*(l-last){m=mix(last,l,clamp(priorGap/(priorGap-below),.15,.85));}
  let trialGW=e+r*m;let nextTopGW=highB(trialGW.xz);let gap=raySignGW*(trialGW.y-nextTopGW);if gap<0.{crossingHeightGW=nextTopGW;l=m;below=gap;}else{last=m;priorGap=gap;}}}
- if controls[10].x>0.{let dim=camera.resolution;let grid=vec2f(16.,8.);let cell=floor(p.uv*grid);if all(floor(p.uv*dim)==floor((cell+.5)*dim/grid)){rayAuditGW[u32(cell.x+cell.y*16.)]=u32(visitsGW);}}
  var maskRainGW=f32(submergedGW);
  if hit&&!submergedGW{let atGW=e+r*l;if atGW.z< -29.65&&coastBlendB(atGW.xz)>=1.{maskRainGW=-8.-max(0.,crossingHeightGW-.093*atGW.z);}}
  if !hit{return vec4f(-1.,maskRainGW,0.,0.);}
  return vec4f(l,maskRainGW,0.,0.);}
 
-fn probeSlotGW(uv:vec2f)->u32{let dim=vec2f(textureDimensions(hitMapGW));let grid=vec2f(16.,8.);let cell=floor(uv*grid);if all(floor(uv*dim)==floor((cell+.5)*dim/grid)){return u32(cell.x+cell.y*16.);}return 128u;}
 fn photo(p:Pixel)->vec4f{
- var meterGW=vec4f(0.);var probe=128u;if controls[10].x>0.{probe=probeSlotGW(p.uv);if probe<128u{rayAuditGW[128u+probe]=0u;rayAuditGW[256u+probe]=0u;}}
 
  let extentGW=vec2i(textureDimensions(hitMapGW));let pixelGW=vec2i(p.uv*vec2f(extentGW));
  let recGW=textureLoad(hitMapGW,pixelGW,0);var recorded=vec4f(recGW.x,0.,0.,recGW.y);
@@ -594,7 +590,7 @@ damp=sand;if film>0.{let mirror=reflect(r,sheetN);let glint=max(0.,dot(mirror,su
  let supportFilmGW=baseWater.y>.003||(b.z>.2&&max(b.w,localFilmGW.z)>.00012);
  var sampledB:SheetSampleB;
  if fluidGW>.0001 || (wallB>.001 && faceFoot<.11) || (supportFilmGW&&l<47. && max(max(localFilmGW.y,localFilmGW.z),b.w)>.000119){sampledB=sheetSampleB(surfaceUV);}
- if probe<128u{meterGW.x=f32(sampledB.countGW);}
+
  let phaseB=sampledB.motion.z;
 
  let broadPhaseGW=sampledB.broad;
@@ -835,7 +831,7 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
 
  let patch_=hitB.xz-sampledB.slots[frame].xy;
  let varianceB=wt*sampledB.gain*(1.-.42*unresolvedGW);let poreCentreGW=poreRotGW*patch_;
- if probe<128u{meterGW.y+=8.;}
+
  let midStrand=poreProjectGW(vec3f(patch_,filmHeight)*(58.*1.21));let midPore=poreProjectGW(vec3f(poreCentreGW,filmHeight)*(53.*1.21));
 
  for(var axis=0;axis<2;axis++){
@@ -859,10 +855,10 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  let wt=sampledB.slots[frame].z;if wt<.0001{continue;}
  let patch_=hitB.xz-sampledB.slots[frame].xy;let varianceB=wt*sampledB.gain*(1.-.42*unresolvedGW);
  if l<13. && fizzB>0.{
- if probe<128u{meterGW.z+=1.;}
+
  let cap=filmB(rotB*patch_*27.,filmHeight*27.,fill,gas.w,fizzB,phaseB,capPxGW*1.421);
  capsB+=wt*cap;}
- if probe<128u{meterGW.y+=6.;}
+
  let originGW=poreProjectGW(basisGW*(vec3f(patch_,filmHeight)*64.))+centreShiftGW;
  for(var h=0;h<3;h++){
  let paired=.62*varianceB*porePairGW(originGW+f32(h)*depthStepGW,halfShadowGW,deepTurnB);
@@ -887,7 +883,7 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  let edgeB=max(smoothstep(.003,.009,baseWater.y),scumB);
  let liveB=(1.-exp(-tau*(1.+.48*ridgePackB)))*coverage;
  let opacity=(.68-.085*activeLipB)*lipFilmB*fringeB*edgeB*(1.-.16*wallB)*liveB*mix(.61,1.,whiteB)*(1.-.99*saturate(bubble.w));
- if probe<128u{meterGW.w=opacity;}
+
  let cloudShade=.79+.24*smoothstep(-.08,.28,filmBank+(clusterB-.5)*.17);
  let milk=cloudShade*mix(vec3f(.16,.315,.36),vec3f(.975,.939,.882),saturate(.04+light*.36+litTau/max(.001,tau)*.61+cells*.17));
  let sparkle=(bubble.y*.31+bubble.z*.53)*vec3f(1.,.94,.81);
@@ -905,4 +901,4 @@ if hit&&l>31.{let seaFade=mix(smoothstep(31.,81.,l),smoothstep(78.,284.,l),smoot
  let sunbeam=cloudB(r.xz*9.+r.y*4.+t*.4);
  var window=vec3f(0.);if r.y>.54{window=skyB(refract(r,vec3f(0.,-1.,0.),1.325))*smoothstep(.54,.99,r.y);}
  col=mix(underwater*(.87+.47*sunbeam),col*.74+window*.42,exp(-distGW*vec3f(3.,.91,.82)));}
-if probe<128u{rayAuditGW[128u+probe]=(u32(meterGW.x)<<9u)|(u32(meterGW.y)<<13u)|(u32(meterGW.z)<<20u);rayAuditGW[256u+probe]=bitcast<u32>(meterGW.w);}col=fallenGW(col,e,r,select(160.,l,hit));return vec4f((col+glareGW)*vignetteGW,1.);}`
+col=fallenGW(col,e,r,select(160.,l,hit));return vec4f((col+glareGW)*vignetteGW,1.);}`

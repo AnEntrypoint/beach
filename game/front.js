@@ -4,25 +4,17 @@ import './eye.js'
 import './tide.js'
 import './arrival.js'
 import {hearSurf} from './breakers.js'
-const hand=new Float32Array(44)
-export const crestAudit=new Float32Array(384*(16+256+24+16))
+const hand=new Float32Array(48)
 
-export function readSurfTick(t){
- if(!Number.isInteger(t)||t<0||t>=384)throw Error('replay tick out of range')
- const a=crestAudit, probes=[],tiles=[0,0,0]
- for(let i=0;i<128;i++){
-  const j=6144+256*t+2*i,v=a[j]
-  probes.push({steps:v&511,currents:v>>9&15,pores:v>>13&127,caps:v>>20&15,opacity:a[j+1]})
- }
- for(let i=0;i<24;i++){const v=a[104448+t*24+i];tiles[0]+=(v&63)+((v>>12)&63);tiles[1]+=((v>>6)&63)+((v>>18)&63)}
- tiles[2]=2304-tiles[0]-tiles[1]
- return {tick:a.slice(16*t,16*t+16),probes,tiles,signature:Array.from(a.slice(113664+t*16,113680+t*16))}
-}
 let route=0
 export function replayBreak(id){route=id}
+export function setTier(tier){hand[44]=tier}
+export function setBank(bank){hand[46]=bank}
+export function urgent(){return hand[12]!==0||hand[15]!==0}
+export function setSimDt(value){hand[45]=value}
 export const buffers={
 
-rayAuditGW:()=>128*12,pathChangeGW:()=>9072*4,dryBlocksGW:()=>29952*4,liveColsGW:()=>145152*4,
+pathChangeGW:()=>9072*4,dryBlocksGW:()=>29952*4,liveColsGW:()=>145152*4,
 
 drawnSeaGW:()=>147456*16,
 
@@ -54,7 +46,7 @@ alignedshore:()=>147459*16,
 
 alignedfizz:()=>442368*16,
 
-handLiveGW:hand,controls:()=>11*16,crestLogGW:crestAudit,capillary:()=>589824*16,
+handLiveGW:hand,controls:()=>12*16,capillary:()=>589824*16,
 optics:()=>589824*16,
 breakerMix:()=>147456*16,
 jetWater:()=>580608*16,
@@ -72,7 +64,7 @@ yaw+=dt*1.8*(Number(a.right.held)-Number(a.left.held));tilt+=dt*1.35*(Number(a.d
 wadeB=Math.min(1,Math.hypot(a.move.forward,a.move.right));stride+=dt*3*wadeB;if(stride>.62){stride=0;foot=-foot;stamp=foot;pulseB=.115}
 let s=Math.sin(yaw),c=Math.cos(yaw);x+=dt*3*(c*a.move.right+s*a.move.forward);z+=dt*3*(s*a.move.right-c*a.move.forward);reset=+(a.reset.pressed||pick===3)
 if(typeof music!=="undefined"&&music){music.stop(.25);music=null}const pan=mode!==0&&pointer.down?panTouch():null;if(pan){yaw+=pan.dx*.004;tilt=Math.min(1.558,Math.max(-1.558,tilt+pan.dy*.004))}else if(pointer.down){if(pointer.buttons===2||mode===0){if(pressed&&mode!==0){yaw+=pointer.dx*.004;tilt=Math.min(1.558,Math.max(-1.558,tilt+pointer.dy*.004))}}else dig=a.raise.held?1:mode}if(a.brush.held&&mode!==0&&!pointer.down){centerBrush=true;dig=a.raise.held?1:mode}hearSurf(centerBrush||pointer.down||pick>=0||wadeB>0||a.tool.pressed||reset||a.left.held||a.right.held,stamp,dig,x,z,dt);pressed=pointer.down;a.look.turn=-yaw;a.look.tilt=-tilt}
-hand[31]=380032;hand[30]=dt;hand[29]=.18;hand[28]=2.6;hand[27]=2;hand[26]=.14;hand[24]=2.8;hand[25]=.86;hand[23]=1;for(const s of having("surfBreak")){hand[31]=Math.round(s.surfBreak.highlight.value*1000)*1000+Math.round(s.surfBreak.shimmer.value*100);hand[27]=s.surfBreak.waveSize.value;hand[23]=s.surfBreak.curl.value;hand[25]=s.surfBreak.smoothness.value;}hand[20]=1;for(const s of having("beachGrip"))hand[20]=s.beachGrip.grip.value;hand[19]=1;hand[18]=1;hand[21]=1.125;hand[22]=0;hand[35]=.85;hand[34]=.000030517578125;hand[33]=.5;hand[32]=.96;for(const s of having("foamRush")){hand[32]=s.foamRush.patchiness.value;hand[33]=s.foamRush.thinPace.value;hand[34]=s.foamRush.broadPace.value;hand[35]=s.foamRush.patchSmooth.value;hand[18]=s.foamRush.speed.value;hand[21]=s.foamRush.morph.value;hand[22]=s.foamRush.warp.value;hand[24]=s.foamRush.crashFizz.value;hand[26]=s.foamRush.shoreRoll.value;hand[28]=s.foamRush.linger.value;hand[29]=s.foamRush.motionResponse.value+Math.round(s.foamRush.slowWater.value*100)*2;}for(const tune of having("surfBreak"))hand[29]+=256*Math.round(100*tune.surfBreak.independence.value);hand[17]=1;hand[16]=4;for(const t of having("popSpeed"))hand[16]=t.popSpeed.rate.value;hand.set([centerBrush?.5:pointer.x/canvas.width,centerBrush?.5:pointer.y/canvas.height,dig,canvas.width/canvas.height,age,mode,canvas.width,canvas.height,x,z,yaw,tilt,stamp,pulseB*foot,wadeB,reset]);hand[36]=Math.fround(Math.sin(hand[10]));hand[37]=Math.fround(Math.cos(hand[10]));hand[38]=Math.fround(Math.sin(hand[11]));hand[39]=Math.fround(Math.cos(hand[11]));hand[40]=route;hand[42]=+pointer.touch;gpu.writeBuffer(hand)}
+hand[31]=380032;hand[30]=hand[45]||dt;hand[29]=.18;hand[28]=2.6;hand[27]=2;hand[26]=.14;hand[24]=2.8;hand[25]=.86;hand[23]=1;for(const s of having("surfBreak")){hand[31]=Math.round(s.surfBreak.highlight.value*1000)*1000+Math.round(s.surfBreak.shimmer.value*100);hand[27]=s.surfBreak.waveSize.value;hand[23]=s.surfBreak.curl.value;hand[25]=s.surfBreak.smoothness.value;}hand[20]=1;for(const s of having("beachGrip"))hand[20]=s.beachGrip.grip.value;hand[19]=1;hand[18]=1;hand[21]=1.125;hand[22]=0;hand[35]=.85;hand[34]=.000030517578125;hand[33]=.5;hand[32]=.96;for(const s of having("foamRush")){hand[32]=s.foamRush.patchiness.value;hand[33]=s.foamRush.thinPace.value;hand[34]=s.foamRush.broadPace.value;hand[35]=s.foamRush.patchSmooth.value;hand[18]=s.foamRush.speed.value;hand[21]=s.foamRush.morph.value;hand[22]=s.foamRush.warp.value;hand[24]=s.foamRush.crashFizz.value;hand[26]=s.foamRush.shoreRoll.value;hand[28]=s.foamRush.linger.value;hand[29]=s.foamRush.motionResponse.value+Math.round(s.foamRush.slowWater.value*100)*2;}for(const tune of having("surfBreak"))hand[29]+=256*Math.round(100*tune.surfBreak.independence.value);hand[17]=1;hand[16]=4;for(const t of having("popSpeed"))hand[16]=t.popSpeed.rate.value;hand.set([centerBrush?.5:pointer.x/canvas.width,centerBrush?.5:pointer.y/canvas.height,dig,canvas.width/canvas.height,age,mode,canvas.width,canvas.height,x,z,yaw,tilt,stamp,pulseB*foot,wadeB,reset]);hand[36]=Math.fround(Math.sin(hand[10]));hand[37]=Math.fround(Math.cos(hand[10]));hand[38]=Math.fround(Math.sin(hand[11]));hand[39]=Math.fround(Math.cos(hand[11]));hand[40]=route;hand[42]=+pointer.touch;gpu.writeBuffer(hand)}
 import './beach.js'
 import './look.js'
 import './pocket.js'
@@ -81,73 +73,73 @@ import './bough.js'
 export const passes=[
 {shader:'matchClockGW',target:'controls'},
 
-{shader:'slotprepareShelf',count:24577},
-{shader:'slothalfShelfB',count:24577},
-{shader:'advanceShelf',target:'outerSurf'},
-{shader:'scrollshore',target:'alignedshore'},
+{sim:true,shader:'slotprepareShelf',count:24577},
+{sim:true,shader:'slothalfShelfB',count:24577},
+{sim:true,shader:'advanceShelf',target:'outerSurf'},
+{sim:true,shader:'scrollshore',target:'alignedshore'},
 
-{shader:'primeWaveGW',target:'swell7'},
-{shader:'dryIndexGW',count:2304},
-{shader:'expandDryGW',count:2304},
-{shader:'waveTile0',count:147456},
+{sim:true,shader:'primeWaveGW',target:'swell7'},
+{sim:true,shader:'dryIndexGW',count:2304},
+{sim:true,shader:'expandDryGW',count:2304},
+{sim:true,shader:'waveTile0',count:147456},
 
-{shader:'drawFaceGW',target:'drawnSeaGW'},
-{shader:'waveTile1',count:147456},
-{shader:'waveTile2',count:147456},
-{shader:'waveTile3',count:147456},
-{shader:'waveTile4',count:147456},
-{shader:'waveTile5',count:147456},
-{shader:'waveTile6',count:147456},
-{shader:'waveTile7',count:147456},
+{sim:true,shader:'drawFaceGW',target:'drawnSeaGW'},
+{sim:true,shader:'waveTile1',count:147456},
+{sim:true,shader:'waveTile2',count:147456},
+{sim:true,shader:'waveTile3',count:147456},
+{sim:true,shader:'waveTile4',count:147456},
+{sim:true,shader:'waveTile5',count:147456},
+{sim:true,shader:'waveTile6',count:147456},
+{sim:true,shader:'waveTile7',count:147456},
 
-{shader:'scrollfizz',count:147456},
-{shader:'tideStep',target:'shore'},
-{shader:'transport',target:'current'},
-{shader:'stepPush',target:'filmPush'},
-{shader:'driveFoam',target:'foamDrive'},
-{shader:'newAirGW',count:147456},
-{shader:'layStrand',target:'strandState'},
-{shader:'indexShoreGW',count:2304},
-{shader:'openStrand',count:147456},
-{shader:'boundStrand',count:147456},
-{shader:'settleGW',count:147456},
-{shader:'sumTopGW',count:20736},
-{shader:'slotliftHeadB',count:20736},
-{shader:'spreadHeadB',target:'headWet'},
-{shader:'slotevolveSkinGW',count:20736},
-{shader:'coupleSkinGW',target:'skinFlowGW'},
-{shader:'slotfeedB',count:20736},
-{shader:'slotshareHeadB',count:20736},
-{shader:'slotskinReactionGW',count:20736},
-{shader:'pressureColumnsGW',count:20736},
-{shader:'flowColumnsGW',count:20736},
-{shader:'slotwetIndexGW',count:20736},
+{sim:true,shader:'scrollfizz',count:147456},
+{sim:true,shader:'tideStep',target:'shore'},
+{sim:true,shader:'transport',target:'current'},
+{sim:true,shader:'stepPush',target:'filmPush'},
+{sim:true,shader:'driveFoam',target:'foamDrive'},
+{sim:true,shader:'newAirGW',count:147456},
+{sim:true,shader:'layStrand',target:'strandState'},
+{sim:true,shader:'indexShoreGW',count:2304},
+{sim:true,shader:'openStrand',count:147456},
+{sim:true,shader:'boundStrand',count:147456},
+{sim:true,shader:'settleGW',count:147456},
+{sim:true,shader:'sumTopGW',count:20736},
+{sim:true,shader:'slotliftHeadB',count:20736},
+{sim:true,shader:'spreadHeadB',target:'headWet'},
+{sim:true,shader:'slotevolveSkinGW',count:20736},
+{sim:true,shader:'coupleSkinGW',target:'skinFlowGW'},
+{sim:true,shader:'slotfeedB',count:20736},
+{sim:true,shader:'slotshareHeadB',count:20736},
+{sim:true,shader:'slotskinReactionGW',count:20736},
+{sim:true,shader:'pressureColumnsGW',count:20736},
+{sim:true,shader:'flowColumnsGW',count:20736},
+{sim:true,shader:'slotwetIndexGW',count:20736},
 
-{shader:'flightsGW',count:20736},
-{shader:'indexLiquidGW',count:20736},
-{shader:'smoothJetB',count:20736},
-{shader:'stemB',count:20736},
-{shader:'linkAGW',count:145152},
-{shader:'linkBGW',count:4536},
-{shader:'linkCGW',count:4536},
-{shader:'linkDGW',count:4536},
-{shader:'linkEGW',count:4536},
-{shader:'linkFGW',count:4536},
-{shader:'linkGGW',count:4536},
+{sim:true,shader:'flightsGW',count:20736},
+{sim:true,shader:'indexLiquidGW',count:20736},
+{sim:true,shader:'smoothJetB',count:20736},
+{sim:true,shader:'stemB',count:20736},
+{sim:true,shader:'linkAGW',count:145152},
+{sim:true,shader:'linkBGW',count:4536},
+{sim:true,shader:'linkCGW',count:4536},
+{sim:true,shader:'linkDGW',count:4536},
+{sim:true,shader:'linkEGW',count:4536},
+{sim:true,shader:'linkFGW',count:4536},
+{sim:true,shader:'linkGGW',count:4536},
 
-{shader:'joinB',count:20736},
-{shader:'landB',target:'jetReturn'},
-{shader:'crashB',target:'breakerMix'},
-{shader:'gatherBoilGW',count:147456},
-{shader:'firstBoilB',target:'boilNow'},
-{shader:'closeStrand',count:147456},
-{shader:'rippleBatchGW',count:294960},
+{sim:true,shader:'joinB',count:20736},
+{sim:true,shader:'landB',target:'jetReturn'},
+{sim:true,shader:'crashB',target:'breakerMix'},
+{sim:true,shader:'gatherBoilGW',count:147456},
+{sim:true,shader:'firstBoilB',target:'boilNow'},
+{sim:true,shader:'closeStrand',count:147456},
+{sim:true,shader:'rippleBatchGW',count:294960},
 
-{shader:'wavelet',target:'capillary'},
+{sim:true,shader:'wavelet',target:'capillary'},
 
-{shader:'wetOpticsGW',count:589824},
+{sim:true,shader:'wetOpticsGW',count:589824},
 
-{shader:'packCoast',count:295018},
+{sim:true,shader:'packCoast',count:295018},
 
 {shader:'classifyWashGW',count:2304},
 {shader:'prepareViewGW',count:1},
@@ -166,5 +158,5 @@ export const passes=[
 {shader:'bedStampGW',count:1},
 {shader:'phoneBakeGW',target:'phoneTopGW'},
 
-{shader:'observeWaterGW',count:256},
+{shader:'observeWaterGW',when:'audio',count:256},
 ]

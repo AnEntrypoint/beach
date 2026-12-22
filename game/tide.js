@@ -3,9 +3,9 @@ import './ripples.js'
 export const shader=`
 var<storage,read> controls:array<vec4f>;
 var<storage,read> handLiveGW:array<vec4f>;
-var<storage,read_write> crestLogGW:array<vec4f>;
 fn matchClockGW(old:vec4f,i:u32,dt:f32)->vec4f{
- let run=handLiveGW[10].x;let bank=select(147456.,0.,controls_previous[10].w>0.);
+ if i>=11u{return handLiveGW[i];}
+ let run=handLiveGW[10].x;let bank=handLiveGW[11].z;
  if i==10u&&run<=0.{return vec4f(0.,0.,handLiveGW[10].z,bank);}if run<=0.{return handLiveGW[i];}
  let past=controls_previous[10];let k=select(0.,past.y+1.,past.x==run);
  if i==10u{return vec4f(run,k,handLiveGW[10].z,bank);}
@@ -29,21 +29,9 @@ fn matchClockGW(old:vec4f,i:u32,dt:f32)->vec4f{
  if i==7u{return vec4f(handLiveGW[7].xy,1./30.,handLiveGW[7].w);}
  if i==9u{return vec4f(sin(turn),cos(turn),sin(pitch),cos(pitch));}
  return handLiveGW[i];}
-fn storeWaveGW(i:u32){let seq=controls[10];if seq.x==0.||seq.y>=384.{return;}
-
- if i!=0u{var packed=vec4u(0u);for(var row=0u;row<8u;row++){var bins=vec3u(0u);for(var n=0u;n<48u;n++){let kind=dryBlocksGW[6912u+((i-1u)*8u+row)*48u+n];bins[kind]++;}
- packed[row/2u]|=(bins.x|(bins.y<<6u))<<(12u*(row%2u));}
- crestLogGW[26112u+6u*u32(seq.y)+i-1u]=vec4f(packed);return;}let k=u32(seq.y)*4u;
- var signature=vec4u(2166136261u);var energy=vec4f(0.);var air=vec4f(0.);var lo=99.;var high=-99.;var norm=0.;
- for(var n=0u;n<128u;n++){let sampleId=(n*787u+281u)%147456u;let q=shore[sampleId];let airProbe=foamNowGW(sampleId);energy+=q;air+=airProbe;
- signature=(signature^bitcast<vec4u>(q))*16777619u;signature=(signature^bitcast<vec4u>(airProbe))*16777619u;
- if (n%32u)==31u{crestLogGW[28416u+4u*u32(seq.y)+n/32u]=vec4f(signature&vec4u(16777215u));signature=vec4u(2166136261u);}lo=min(lo,q.x+q.y);high=max(high,q.x+q.y);
- let x=vec2i((vec2f(f32(f32(n%16u)),f32(f32(n/16u)))+.5)/vec2f(16.,8.)*vec2f(textureDimensions(hitMapGW)));let m=textureLoad(hitMapGW,x,0);norm+=m.x;let bits=rayAuditGW[n]|rayAuditGW[128u+n];
- let whereGW=1536u+64u*u32(seq.y)+n/2u;let laneGW=2u*(n%2u);crestLogGW[whereGW][laneGW]=f32(bits);crestLogGW[whereGW][laneGW+1u]=bitcast<f32>(rayAuditGW[256u+n]);}
- crestLogGW[k]=vec4f(seq.xy,vec2f(textureDimensions(hitMapGW)));crestLogGW[k+1u]=energy;crestLogGW[k+2u]=air;crestLogGW[k+3u]=vec4f(lo,high,norm,controls[1].x);}
-
 var<storage,read> shore:array<vec4f>;
 
+fn tierGW()->u32{return u32(controls[11].x);}
 fn gridB()->vec2f{let eye=controls[2].xy;let y=eye.y-clamp(eye.y+1.5,0.,8.);
  return round(vec2f(eye.x,y)*6.)/6.;}
 

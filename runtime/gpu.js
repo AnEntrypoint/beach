@@ -1,5 +1,9 @@
 import { library, closure } from './link.js';
 import { createTimer } from './timer.js';
+import { createPresenter } from './present.js';
+
+const FEATURE_ENABLES = { 'shader-f16': 'f16', subgroups: 'subgroups' };
+const SLOT = 256;
 
 const SAMPLERS = {
   linearSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 },
@@ -19,7 +23,8 @@ export async function createDevice({ timed }) {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('WebGPU is present but no graphics adapter is available.');
   const wanted = ['maxStorageBuffersPerShaderStage', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX'];
-  const requiredFeatures = timed && adapter.features.has('timestamp-query') ? ['timestamp-query'] : [];
+  const wishes = [...Object.keys(FEATURE_ENABLES), ...(timed ? ['timestamp-query'] : [])];
+  const requiredFeatures = wishes.filter(feature => adapter.features.has(feature));
   return adapter.requestDevice({ requiredFeatures, requiredLimits: Object.fromEntries(wanted.map(k => [k, adapter.limits[k]])) });
 }
 
@@ -42,32 +47,42 @@ function mipmapper(device) {
   };
 }
 
-export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed }) {
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small }) {
   const timer = timed ? createTimer(device) : null;
+  const presenter = createPresenter(device, canvasFormat);
   const sources = modules.map(m => m.shader).filter(Boolean);
   const bufferSpecs = Object.assign({}, ...modules.map(m => m.buffers));
   const textureSpecs = Object.assign({}, ...modules.map(m => m.textures));
   const decls = library(sources);
-  const targets = new Set(passes.map(p => p.target).filter(t => t in bufferSpecs));
-  const buffers = new Map(), byArray = new Map(), images = new Map(), screens = new Map();
+  for (const module of modules) {
+    for (const [name, variant] of Object.entries(module.variants ?? {})) {
+      if (device.features.has(variant.needs)) decls.set(name, { ...library([variant.shader]).get(name), needs: variant.needs });
+    }
+  }
+  const chosen = passes.filter(p => p.target !== 'display' && (!p.tiers || p.tiers.includes(tier)));
+  const targets = new Set(chosen.map(p => p.target).filter(t => t in bufferSpecs));
+  const buffers = new Map(), images = new Map(), screens = new Map();
   const samplers = Object.fromEntries(Object.entries(SAMPLERS).map(([k, v]) => [k, device.createSampler(v)]));
-  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT;
 
-  for (const [name, spec] of Object.entries(bufferSpecs)) {
+  function bufferNamed(name) {
+    let entry = buffers.get(name);
+    if (entry) return entry;
+    const spec = bufferSpecs[name];
+    if (!spec) throw new Error('no buffer for ' + name);
     const array = typeof spec === 'function' ? null : spec;
     const size = Math.ceil((array ? array.byteLength : spec(1)) / 16) * 16;
     const make = () => device.createBuffer({ label: name, size, usage });
-    const entry = { copies: targets.has(name) ? [make(), make()] : [make()], current: 0, count: size / 16 };
-    if (array) {
-      byArray.set(array, entry);
-      for (const copy of entry.copies) device.queue.writeBuffer(copy, 0, array.buffer, array.byteOffset, array.byteLength);
-    }
+    entry = { copies: targets.has(name) ? [make(), make()] : [make()], current: 0, count: size / 16, size, staging: null };
+    if (array) for (const copy of entry.copies) device.queue.writeBuffer(copy, 0, array.buffer, array.byteOffset, array.byteLength);
     buffers.set(name, entry);
+    return entry;
   }
 
   const mips = mipmapper(device);
-  await Promise.all(Object.entries(textureSpecs).filter(([, s]) => s.source).map(async ([name, spec]) => {
-    const bitmap = await createImageBitmap(await (await asset(spec.source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const upload = async (name, spec) => {
+    const source = small && spec.small ? spec.small : spec.source;
+    const bitmap = await createImageBitmap(await (await asset(source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
     const texture = device.createTexture({
       label: name, size: [bitmap.width, bitmap.height], format: spec.format ?? 'rgba8unorm-srgb',
       mipLevelCount: 1 + Math.floor(Math.log2(Math.max(bitmap.width, bitmap.height))),
@@ -76,14 +91,24 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
     mips(texture);
     images.set(name, texture.createView());
-  }));
+  };
+  const pictures = Object.entries(textureSpecs).filter(([, s]) => s.source);
+  await Promise.all(pictures.filter(([, spec]) => !spec.later).map(([name, spec]) => upload(name, spec)));
+  for (const [name, spec] of pictures.filter(([, s]) => s.later)) {
+    const stand = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: stand }, new Uint8Array(spec.later), { bytesPerRow: 4 }, [1, 1]);
+    images.set(name, stand.createView());
+  }
 
   const screenSpecs = Object.fromEntries(Object.entries(textureSpecs).filter(([, s]) => !s.source));
   const formatOf = name => name === 'surface' ? canvasFormat : screenSpecs[name].format;
   const camera = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniforms = device.createBuffer({ size: SLOT * chosen.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const uniformData = new ArrayBuffer(SLOT * chosen.length);
+  const asCount = new Uint32Array(uniformData), asTime = new Float32Array(uniformData);
   const externals = new Set([...Object.keys(textureSpecs), ...Object.keys(SAMPLERS), 'camera']);
 
-  async function build(pass) {
+  async function build(pass, slot) {
     const name = pass.shader, entry = decls.get(name);
     if (!entry) throw new Error('no shader function ' + name);
     const render = pass.target === 'surface' || pass.target in screenSpecs;
@@ -92,24 +117,25 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     visible.delete(pass.target);
     const { body, outside } = closure(decls, target ? [name, target] : [name], visible);
     const stage = render ? GPUShaderStage.FRAGMENT : GPUShaderStage.COMPUTE;
-    const layout = [], resources = [];
-    let code = 'diagnostic(off,derivative_uniformity);\n';
+    const layout = [], resources = [], swapping = [];
+    const enables = new Set(body.filter(d => d.needs).map(d => FEATURE_ENABLES[d.needs]));
+    let code = [...enables].map(e => 'enable ' + e + ';\n').join('') + 'diagnostic(off,derivative_uniformity);\n';
     const bind = (declaration, shape, resource) => {
       const binding = layout.length;
       layout.push({ binding, visibility: stage, ...shape });
       resources.push(resource);
       code += '@group(0) @binding(' + binding + ') ' + declaration + ';\n';
     };
-    const storage = (variable, access, type, buffer, offset) => bind('var<storage,' + access + '> ' + variable + ':' + type,
-      { buffer: { type: access === 'read' ? 'read-only-storage' : 'storage' } },
-      () => ({ buffer: buffer.copies[(buffer.current + offset) % buffer.copies.length] }));
+    const storage = (variable, access, type, buffer, offset) => {
+      if (buffer.copies.length > 1) swapping.push(buffer);
+      bind('var<storage,' + access + '> ' + variable + ':' + type,
+        { buffer: { type: access === 'read' ? 'read-only-storage' : 'storage' } },
+        () => ({ buffer: buffer.copies[(buffer.current + offset) % buffer.copies.length] }));
+    };
 
     for (const decl of body) {
-      if (decl.storage) {
-        const buffer = buffers.get(decl.name);
-        if (!buffer) throw new Error('no buffer for ' + decl.name);
-        storage(decl.name, decl.storage.access, decl.storage.type, buffer, 0);
-      } else code += decl.text + '\n';
+      if (decl.storage) storage(decl.name, decl.storage.access, decl.storage.type, bufferNamed(decl.name), 0);
+      else code += decl.text + '\n';
     }
     for (const used of outside) {
       if (used === 'camera') {
@@ -122,28 +148,33 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       }
     }
 
-    let pipeline, count = 0, group = entry.compute || 64, uniform = null;
+    let count = 0, uniformed = false;
+    const group = entry.compute || 64;
     if (render) {
       const surface = pass.target === 'surface';
       code += 'struct Pixel{px:vec2u,uv:vec2f,layer:u32,level:u32}\n' + FULLSCREEN + (surface ? ENCODE : FINITE)
         + '@fragment fn fragment_(x:Cover_)->@location(0) vec4f{return ' + (surface ? 'encode_' : 'finite_') + '(' + name + '(Pixel(vec2u(x.at.xy),x.uv,0u,0u)));}\n';
     } else if (!entry.compute) {
-      uniform = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      uniformed = true;
       code += 'struct Pass_{count:u32,dt:f32}\n';
-      bind('var<uniform> pass_:Pass_', { buffer: {} }, () => ({ buffer: uniform }));
-      let call = name + '(i)';
+      bind('var<uniform> pass_:Pass_', { buffer: {} }, () => ({ buffer: uniforms, offset: slot * SLOT, size: 16 }));
       if (target) {
-        const buffer = buffers.get(target);
-        storage('next_', 'read_write', decls.get(target).storage.type, buffer, 1);
-        count = buffer.count;
-        call = 'next_[i]=' + name + '(' + target + '[i],i,pass_.dt)';
-      } else count = pass.count;
-      code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){let i=g.x;if i>=pass_.count{return;}' + call + ';}\n';
+        const buffer = bufferNamed(target);
+        count = pass.count ?? buffer.count;
+        const element = decls.get(target).storage.type.match(/^array<(.*)>$/)[1];
+        storage('next_', 'read_write', 'array<' + element + '>', buffer, 1);
+        code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){let i=g.x;if i>=pass_.count{return;}next_[i]=' + name + '(' + target + '[i],i,pass_.dt);}\n';
+      } else {
+        count = pass.count;
+        code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){if g.x>=pass_.count{return;}' + name + '(g.x);}\n';
+      }
+      asCount[slot * SLOT / 4] = count;
     } else count = pass.count;
 
     const bindLayout = device.createBindGroupLayout({ entries: layout });
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindLayout] });
     const module = device.createShaderModule({ label: name, code });
+    let pipeline;
     try {
       pipeline = render
         ? await device.createRenderPipelineAsync({ label: name, layout: pipelineLayout, vertex: { module, entryPoint: 'vertex_' }, fragment: { module, entryPoint: 'fragment_', targets: [{ format: formatOf(pass.target) }] } })
@@ -156,49 +187,62 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
 
     const cache = new Map();
     const bindGroup = () => {
-      const key = body.map(d => d.storage ? buffers.get(d.name).current : '').join('') + (target ? 't' + buffers.get(target).current : '');
-      if (!cache.has(key)) cache.set(key, device.createBindGroup({ layout: bindLayout, entries: resources.map((make, binding) => ({ binding, resource: make() })) }));
-      return cache.get(key);
+      let key = 0;
+      for (const buffer of swapping) key = key * 2 + buffer.current;
+      let found = cache.get(key);
+      if (!found) cache.set(key, found = device.createBindGroup({ layout: bindLayout, entries: resources.map((make, binding) => ({ binding, resource: make() })) }));
+      return found;
     };
-    return { name, render, target, targetName: pass.target, pipeline, bindGroup, cache, uniform, count, groups: Math.ceil(count / group) };
+    const every = pass.every?.[tier] ?? 1;
+    return { name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, when: pass.when, indirect: pass.indirect };
   }
 
   let built = 0;
-  const results = await Promise.allSettled(passes.filter(p => p.target !== 'display').map(async pass => {
-    const step = await build(pass);
-    progress(++built, passes.length - 1);
+  const results = await Promise.allSettled(chosen.map(async (pass, slot) => {
+    const step = await build(pass, slot);
+    progress(++built, chosen.length);
     return step;
   }));
   const failed = results.filter(r => r.status === 'rejected').map(r => r.reason.message);
   if (failed.length) throw new Error(failed.join('\n'));
   const steps = results.map(r => r.value);
+  const forget = () => { for (const step of steps) step.cache.clear(); };
+  for (const [name, spec] of pictures.filter(([, s]) => s.later)) upload(name, spec).then(forget);
 
-  const uniformData = new ArrayBuffer(16);
-  const asCount = new Uint32Array(uniformData), asTime = new Float32Array(uniformData);
   let size = [0, 0];
-
   function resize(width, height) {
     if (width === size[0] && height === size[1]) return;
     size = [width, height];
     for (const screen of screens.values()) screen.texture.destroy();
     for (const [name, spec] of Object.entries(screenSpecs)) {
-      const extent = Array.isArray(spec.size) ? spec.size : [Math.max(1, Math.round(width * spec.size)), Math.max(1, Math.round(height * spec.size))];
+      const factor = spec.scale?.[tier] ?? 1;
+      const extent = Array.isArray(spec.size) ? spec.size : [width, height].map(v => Math.max(1, Math.round(v * spec.size * factor)));
       const texture = device.createTexture({ label: name, size: extent, format: spec.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT });
       screens.set(name, { texture, view: texture.createView() });
     }
-    for (const step of steps) step.cache.clear();
+    forget();
     device.queue.writeBuffer(camera, 0, new Float32Array([width, height, 0, 0]));
   }
 
-  function frame(dt, output, skip) {
+  let frames = 0, ticks = 0;
+  function frame({ output, outputSize, flags, skip, sim }) {
+    const scaled = outputSize[0] !== size[0] || outputSize[1] !== size[1];
+    const surface = scaled ? presenter.target(size[0], size[1]) : output;
+    const due = step => !skip.has(step.name)
+      && (!step.when || flags.has(step.when))
+      && (!step.sim || sim.run)
+      && (step.sim ? ticks : frames) % step.every === 0;
+    const running = steps.filter(due);
+    for (const step of running) if (step.uniformed) asTime[step.slot * SLOT / 4 + 1] = (step.sim ? sim.dt : sim.frame) * step.every;
+    device.queue.writeBuffer(uniforms, 0, uniformData);
+
     const encoder = device.createCommandEncoder();
     let compute = null;
     const close = () => { compute?.end(); compute = null; };
-    for (const step of steps) {
-      if (skip.has(step.name)) continue;
+    for (const step of running) {
       if (step.render) {
         close();
-        const view = step.targetName === 'surface' ? output : screens.get(step.targetName).view;
+        const view = step.targetName === 'surface' ? surface : screens.get(step.targetName).view;
         const pass = encoder.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }], timestampWrites: timer?.writes(step.name) });
         pass.setPipeline(step.pipeline);
         pass.setBindGroup(0, step.bindGroup());
@@ -206,48 +250,45 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
         pass.end();
         continue;
       }
-      if (step.uniform) {
-        asCount[0] = step.count;
-        asTime[1] = dt;
-        device.queue.writeBuffer(step.uniform, 0, uniformData);
-      }
       if (timer) close();
       compute ??= encoder.beginComputePass({ timestampWrites: timer?.writes(step.name) });
       compute.setPipeline(step.pipeline);
       compute.setBindGroup(0, step.bindGroup());
-      compute.dispatchWorkgroups(step.groups);
+      if (step.indirect) compute.dispatchWorkgroupsIndirect(bufferNamed(step.indirect[0]).copies[0], step.indirect[1]);
+      else compute.dispatchWorkgroups(step.groups);
       if (step.target) buffers.get(step.target).current ^= 1;
     }
     close();
+    if (scaled) presenter.draw(encoder, output, timer?.writes('upscale'));
     const collect = timer?.resolve(encoder);
     device.queue.submit([encoder.finish()]);
     collect?.();
+    frames++;
+    if (sim.run) ticks++;
   }
 
-  const find = array => {
-    const entry = byArray.get(array);
-    if (!entry) throw new Error('array is not one of the buffers');
-    return entry;
-  };
+  function write(name, byteOffset, bytes) {
+    for (const copy of bufferNamed(name).copies) device.queue.writeBuffer(copy, byteOffset, bytes);
+  }
 
-  const api = {
-    writeBuffer(array, offset = 0, length = array.length - offset) {
-      const entry = find(array);
-      for (const copy of entry.copies) device.queue.writeBuffer(copy, offset * array.BYTES_PER_ELEMENT, array.buffer, array.byteOffset + offset * array.BYTES_PER_ELEMENT, length * array.BYTES_PER_ELEMENT);
-    },
-    async readBuffer(array) {
-      const entry = find(array);
-      const staging = device.createBuffer({ size: Math.ceil(array.byteLength / 4) * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-      const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(entry.copies[entry.current], 0, staging, 0, staging.size);
-      device.queue.submit([encoder.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
-      new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set(new Uint8Array(staging.getMappedRange(), 0, array.byteLength));
-      staging.destroy();
-      return array;
-    },
-    features: device.features,
-  };
+  async function read(name, byteLength) {
+    const entry = bufferNamed(name);
+    const length = Math.ceil(byteLength / 4) * 4;
+    let staging = entry.staging;
+    entry.staging = null;
+    if (!staging || staging.size < length) {
+      staging?.destroy();
+      staging = device.createBuffer({ size: length, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    }
+    const encoder = device.createCommandEncoder();
+    encoder.copyBufferToBuffer(entry.copies[entry.current], 0, staging, 0, length);
+    device.queue.submit([encoder.finish()]);
+    await staging.mapAsync(GPUMapMode.READ, 0, length);
+    const bytes = staging.getMappedRange(0, length).slice(0, byteLength);
+    staging.unmap();
+    entry.staging = staging;
+    return bytes;
+  }
 
-  return { frame, resize, api, timings: () => timer?.timings() ?? new Map() };
+  return { frame, resize, write, read, features: [...device.features], timings: () => timer?.timings() ?? new Map() };
 }
