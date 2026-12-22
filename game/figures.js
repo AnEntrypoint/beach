@@ -16,8 +16,7 @@ fn netSandGW(p:vec2f,sand:f32)->f32{var out_=sand;
 
 export const figurePasses=light=>[
  ...(light?[{shader:'figurePocketGW',target:'surface',when:'peers',blend:true}]:[
-  {shader:'figurePocketGW',target:'surface',when:'peers',blend:true,standIn:true},
-  {shader:'figureWideGW',target:'surface',when:'peers',blend:true,late:true}])]
+  {shader:'figureWideGW',target:'surface',when:'peers',blend:true}])]
 
 export const shader=`
 var<storage,read> figureGW:array<vec4f>;

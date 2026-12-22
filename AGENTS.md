@@ -21,6 +21,15 @@ Porting into the bevy multiplayer game (constraints, state classes, bad-network 
 - Passes run in list order, then the frame layout from `wideFrame.js` (mouse) or `phoneFrame.js` (touch).
 - Browsers validate WGSL more strictly than Spawn's compiler did: convert integer vector arguments explicitly, avoid reserved words (`from`, `active`, `self`, `ref`, `patch`, `pass`, `shared`), and parenthesise mixed `&&` and `||`.
 
+## Wide renderer (`game/wide.js`)
+
+- No ray march: `meshVertexGW` fills a camera-centred polar grid of `highB` heights, `meshVertGW` rasterises it (indexed, reversed depth) into `hitMapGW` (x = ray distance, 0 = sky; yz = slope, used only outside the simulation window) and `beachGW` shades it. Every consumer of `hitMapGW` must treat x <= 0 as a miss.
+- The grid's azimuth step is snapped to the world so vertices do not swim when the camera turns. The projection must match `viewRay`; `bough.js` uses the same one.
+- Static sand tone (canopy shade, ridge, ripple patch and bend, dune) is cached in `groundMapGW`, 512x512 at 8 texels a metre, toroidal and tagged with its world cell; only newly exposed cells are computed.
+- Ripple slopes and foam lace are tiles generated in `game/paint.js` (a texture spec with `paint` and `extent` in `gpu.js`). The foam lace channel is rank-equalised so a threshold of 1 - fill covers a fraction fill of the area.
+- Foam is carried by a two-phase flow map over `curGW`, never by interpolating material drift offsets: those differ between neighbouring cells and marble the pattern.
+- Water uses no dither or temporal history.
+
 ## Simulation invariants
 
 - Only the offshore boundary is forced; the bed steers the bore inland, and no crest is seeded on the beach.
@@ -40,13 +49,12 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - The owner judged chopping and fire naive next to the references; they stay behind `?woodcraft=1` until rebuilt. Cloth, jelly and coconuts read as test props and stay behind `?props=1`.
 - The owner saw foam advance look more gridlike after 16-bit and 10-bit buffer packing, and called separate sand grain particles naive. Both were removed; do not reintroduce either without the owner asking.
 - Buffer sizes in `game/front.js` must hold the element type the shaders declare on every tier: an undersized buffer raises no error, the upper rows of the grid just stop simulating.
-- Foam coverage lookups are bent gently and at long wavelength (`raggedGW` in `look.js`) so the foam edge does not follow grid lines.
+- Foam amount lookups are bent gently and at long wavelength (`raggedGW` in `look.js`) so the foam edge does not follow grid lines.
 - The owner wants the low tier to look as close to high as possible.
 
-- The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
+- The GPU is the limit; the CPU takes about 1 ms a frame.
 - Quality tier: `tierGW()` in WGSL, `controls[11]` = tier, sim dt, air bank, small grid. 0 is the original picture; 1 is the default; 2 is low.
 - The owner accepts differences under 5%. Compare tier 0 screenshots of `?bench=1`, `?bench=2` and `?bench=5` against the previous commit; two runs of one route are identical. Look at tiers 1 and 2 by eye.
-- `raftIslandsB` reads the CPU bake on every tier: the analytic pore field cost half of `photo` through `steadyIslandsGW`. `framesGW` in `look.js` skips the pore loops where the foam bank cannot reach coverage (-.34, checked by image diff over the bench routes).
 - A texture spec with `volume` is an atlas of `edge` square slices, each with a repeated border (`pitch`), copied into a 3D texture so one filtered sample replaces two.
 - A buffer pass marked `inPlace:true` writes the current copy, so its buffer is not doubled; its function must never read its own target. `strandState` lives inside `drawnSeaGW`, which nothing reads between the first wave stage and its rewrite.
 - Plant data is quantised on every tier; measured difference on tier 0 is 0.00%.
@@ -63,8 +71,6 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - Plants are rasterised, not ray traced (about 200k triangles): `plantDrawsGW` in `bough.js` culls plants and writes indirect draw arguments, `plantSeenVertGW` writes plant and triangle ids and `traceGrove` shades them. The sun map is a second raster; `sunStampGW` decides when it is redrawn and copied into `coastView`, so anything new that moves a shadow must mark it changed. No pass may bind more than 10 storage buffers (Apple's limit). Raster pass variables are bound read only.
 - A pass with `raster:{color,depth,args,offset,draws,fragment}` draws indirectly from `args`; `shader` names its vertex function.
 - A texture spec with `levels` carries its own mips below level 0 in the same image (`tools/make_forest.mjs` keeps alpha coverage in them).
-- The sea trace on tiers 1 and 2 starts from a coarse pass and the previous frame's distance. The latter is the one exception to "no temporal history": it only seeds the search.
-- `photo` takes well over 10 s to compile on a cold shader cache, so on desktop the phone renderer stands in (`standIn` passes) while the `late` passes compile. Bench mode waits for the real ones.
 - `tierGW()` is replaced at link time by the page's tier.
 - Timing mode splits every compute step into its own pass, so its total is a little higher than normal play.
 - Desktop uses KTX2 where the GPU supports BC or ASTC for rock face, leaf, sand and sky; phones, rock relief and palm bark use the originals. Textures with `later` show a flat stand-in until they arrive, except in bench mode.
@@ -85,7 +91,7 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - `when` passes named in the `later` option of `createMachine` compile the first time their flag appears. Without `?woodcraft=1` or a room that is the fire and felled passes.
 - `coastView` is packed with no gaps and addressed by literal offsets across several modules and `bough.js`: a harness that reads it back must use 1549500 elements or fewer.
 - The far forest is hemi-octahedral impostors (4x4 views per tree, colour atlas of shade, normal x/z and alpha, plus a depth atlas for parallax) that `node tools/make_forest.mjs` bakes into `game/cdn` (two sizes; paste the printed names into `textures` and the printed boxes into `FOREST_BOX_GW` and `FOREST_TOP_GW` in `game/cover.js`). Both renderers draw it: `traceCanopyGW` on wide, `pocketCanopyGW` on phone and `?quality=fast`. Cut trees by horizontal distance, never ray length, or trunks are sliced off and crowns float.
-- `phoneBakeGW` must run wherever the phone renderer draws, including the desktop stand-in and `?quality=fast`, where `controls[10].z` is 0.
+- `phoneBakeGW` must run wherever the phone renderer draws, including `?quality=fast`, where `controls[10].z` is 0.
 - Not done, with reasons: separate sea, sand and sky passes (each pass clears its target, and branches already skip the work).
 
 ## Land and far view
@@ -100,9 +106,9 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - Both looks are cosmetic and client side. Only render passes may call the hooks: simulation, cursor picking, walking and collisions stay flat. Check after a change that the sim buffers hash the same with both looks on and off.
 - Planet radius 63600 m. The atmosphere tables are bevy's (6360/6500 km), so one world metre is 0.1 atmosphere km. The sun is fixed at the direction `look.js` uses.
 - `tools/make_sky.mjs` bakes the sky and aerial tables (ozone, multiple scattering, marched aerial perspective) for the one sun direction. Rerun it after changing the sun; the file name changes with the bytes. `SKY_EXPOSURE_GW` and `SKY_GRADE_GW` are art choices, and clouds come from the painted sky.
-- The full march stops at 320 m; over land `farLandGW` (`look.js`, also used by `pocket.js`) continues to `WORLD_FAR_GW`, and `game/ocean.js` draws the sea beyond it analytically to the curved horizon. Plant and rock traces are not curved (16 mm at 45 m, 0.2 m at 160 m).
+- The wide mesh reaches about 1100 m; the phone march continues over land with `farLandGW` (`look.js`) to `WORLD_FAR_GW`, and `game/ocean.js` draws the open sea analytically to the curved horizon. Plant and rock traces are not curved (16 mm at 45 m, 0.2 m at 160 m).
 - Offsets into `coastView` are the `cv...GW` constants in `tide.js`; do not write literal indices.
-- Default off: the planet sky did not clearly beat the painted one and adds up to 0.35 ms to `photo`; curvature moves the horizon by only a few pixels.
+- Default off: the planet sky did not clearly beat the painted one and costs slightly more per pixel; curvature moves the horizon by only a few pixels.
 
 ## Multiplayer (`?room=name`, off by default)
 

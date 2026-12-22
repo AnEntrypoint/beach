@@ -193,7 +193,7 @@ fn solidGW(uv:vec2f)->f32{
  let extent=vec2i(textureDimensions(hitMapGW));
  let hit=textureLoad(hitMapGW,clamp(vec2i(uv*vec2f(extent)),vec2i(0),extent-1),0).x;
  let plant=textureSampleLevel(groveView,nearestSampler,uv,0.).w;
- let solid=select(360.,hit,hit>=0.);
+ let solid=select(360.,hit,hit>0.);
  return select(solid,min(solid,plant),plant>.01&&plant<179.);}
 fn coverHiddenGW()->bool{return controls[10].z>.5||coastView[cvEyeGW].w<0.;}
 fn traceCanopyGW(p:Pixel)->vec4f{
@@ -238,6 +238,6 @@ fn canopyTapGW(uv:vec2f,solid:f32)->vec4f{
 fn coveredSceneGW(p:Pixel)->vec4f{
  let grass=textureSampleLevel(coverView,linearSampler,p.uv,0.);
  var crown=vec4f(0.);if !coverHiddenGW(){crown=canopyTapGW(p.uv,solidGW(p.uv));}
- var base=vec4f(0.,0.,0.,1.);if (1.-crown.a)*(1.-grass.a)>.012{base=softSceneGW(p);}
+ var base=vec4f(0.,0.,0.,1.);if (1.-crown.a)*(1.-grass.a)>.012{base=beachSceneGW(p);}
  return vec4f((base.rgb*(1.-crown.a)+crown.rgb)*(1.-grass.a)+grass.rgb,base.a);}
 `

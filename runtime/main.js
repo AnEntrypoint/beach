@@ -11,7 +11,7 @@ import { createStats } from './stats.js';
 import * as navigatorB from '../game/navigatorB.js';
 import { createWoodcraft } from './woodcraft.js';
 
-const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough', 'atmosphere', 'terrain', 'ocean', 'cover', 'soft'];
+const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'wide', 'pocket', 'bough', 'atmosphere', 'terrain', 'ocean', 'cover', 'soft'];
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };
@@ -67,15 +67,14 @@ async function start() {
   if (persistent) addEventListener('pagehide', fell.persist);
   const light = pointer.touch || options.fast;
   const [phone, wide] = await Promise.all(['phoneFrame', 'wideFrame'].map(name => import('../game/' + name + '.js')));
-  const standIn = phone.passes.map(pass => ({ ...pass, standIn: true }));
-  const bakes = front.passes.map(pass => pass.shader === 'phoneBakeGW' && !light ? { ...pass, standIn: true } : pass);
-  const layout = light ? phone.passes : options.bench ? wide.passes : [...standIn, ...wide.passes.map(pass => ({ ...pass, late: true }))];
+  const bakes = front.passes.filter(pass => light || pass.shader !== 'phoneBakeGW');
+  const layout = light ? phone.passes : wide.passes;
   const modules = [front, ...rest];
   const config = {
     canvas: screen,
     modules,
     names,
-    passes: [...(!light && options.bench ? front.passes.filter(pass => pass.shader !== 'phoneBakeGW') : bakes), ...(options.props ? rest[MODULES.indexOf('soft') - 1].passes : []), ...layout, ...(options.room ? rest[names.indexOf('figures') - 1].figurePasses(light) : [])],
+    passes: [...bakes, ...(options.props ? rest[MODULES.indexOf('soft') - 1].passes : []), ...layout, ...(options.room ? rest[names.indexOf('figures') - 1].figurePasses(light) : [])],
     timed: options.timed,
     tier: options.tier,
     small: pointer.touch,

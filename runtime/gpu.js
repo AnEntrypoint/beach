@@ -76,7 +76,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   const targets = new Set(chosen.filter(p => !p.inPlace).map(p => p.target).filter(t => t in bufferSpecs));
   const buffers = new Map(), images = new Map(), screens = new Map();
   const samplers = Object.fromEntries(Object.entries(SAMPLERS).map(([k, v]) => [k, device.createSampler(v)]));
-  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT;
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT | GPUBufferUsage.INDEX;
 
   function bufferNamed(name) {
     let entry = buffers.get(name);
@@ -120,6 +120,15 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   };
   const upload = async (name, spec) => {
     if (await uploadCompressed(name, spec)) return;
+    if (spec.paint) {
+      const [width, height] = spec.extent;
+      const texture = device.createTexture({ label: name, size: spec.extent, format: spec.format, mipLevelCount: 1 + Math.floor(Math.log2(Math.max(width, height))), usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+      device.queue.writeTexture({ texture }, spec.paint(), { bytesPerRow: width * 4 }, spec.extent);
+      mips(texture);
+      images.set(name, texture.createView());
+      loadedTextures.push(texture);
+      return;
+    }
     if (spec.volume) return uploadVolume(name, spec);
     if (spec.raw) {
       const { size: [width, height], offset } = spec.raw;
@@ -149,7 +158,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     loadedTextures.push(texture);
   };
   const baking = generated ? bakeTextures(device, { small }) : {};
-  const pictures = Object.entries(textureSpecs).filter(([name, s]) => s.source && !(generated && bakedNames.includes(name)));
+  const pictures = Object.entries(textureSpecs).filter(([name, s]) => (s.source || s.paint) && !(generated && bakedNames.includes(name)));
   const streamed = pictures.filter(([, spec]) => spec.later && !eager);
   const uploading = Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
   for (const [name, spec] of streamed) {
@@ -158,7 +167,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     images.set(name, stand.createView());
   }
 
-  const screenSpecs = Object.fromEntries(Object.entries(textureSpecs).filter(([, s]) => !s.source));
+  const screenSpecs = Object.fromEntries(Object.entries(textureSpecs).filter(([, s]) => !s.source && !s.paint));
   const formatOf = name => name === 'surface' ? canvasFormat : screenSpecs[name].format;
   const camera = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = device.createBuffer({ size: SLOT * chosen.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -172,6 +181,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const raster = pass.raster;
     const render = pass.target === 'surface' || pass.target in screenSpecs;
     const target = !render && pass.target ? pass.target : null;
+    const indices = raster?.indices ? bufferNamed(raster.indices).copies[0] : null;
     const visible = new Set(externals);
     visible.delete(pass.target);
     visible.delete(raster?.color);
@@ -262,10 +272,10 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       return found;
     };
     const every = pass.every?.[tier] ?? 1;
-    return { standIn: pass.standIn === true, name, render, raster, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, blend: pass.blend === true, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
+    return { indices, name, render, raster, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, blend: pass.blend === true, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
   }
 
-  let built = 0, sharp = false;
+  let built = 0;
   const awaited = new Set(later);
   const steps = new Array(chosen.length);
   const forget = () => { for (const step of steps) step?.cache.clear(); };
@@ -292,7 +302,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     images.set(name, texture.createView());
     loadedTextures.push(texture);
   }
-  compile(true).then(() => { sharp = true; }).catch(error => console.error(error));
+  compile(true).catch(error => console.error(error));
   for (const [name, spec] of streamed) upload(name, spec).then(forget).catch(error => console.error(error));
 
   let size = [0, 0];
@@ -315,9 +325,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const scaled = outputSize[0] !== size[0] || outputSize[1] !== size[1];
     const surface = scaled ? presenter.target(size[0], size[1]) : output;
     const replaced = new Set(steps.map(step => step?.replaces && flags.has(step.when) ? step.replaces : null));
-    const due = step => !skip.has(step.name) && !replaced.has(step.name)
-      && !(step.standIn && sharp)
-      && (!step.when || flags.has(step.when))
+    const due = step => !skip.has(step.name) && !replaced.has(step.name)      && (!step.when || flags.has(step.when))
       && (!step.sim || sim.run)
       && (step.sim ? ticks : frames) % step.every === 0;
     for (const flag of flags) summon(flag);
@@ -339,7 +347,11 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
         });
         pass.setPipeline(step.pipeline);
         pass.setBindGroup(0, step.bindGroup());
-        for (let k = 0; k < draws; k++) pass.drawIndirect(bufferNamed(args).copies[0], offset + 16 * k);
+        if (step.indices) pass.setIndexBuffer(step.indices, 'uint32');
+        for (let k = 0; k < draws; k++) {
+          if (step.indices) pass.drawIndexedIndirect(bufferNamed(args).copies[0], offset + 20 * k);
+          else pass.drawIndirect(bufferNamed(args).copies[0], offset + 16 * k);
+        }
         pass.end();
         continue;
       }

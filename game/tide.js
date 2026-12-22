@@ -1032,24 +1032,6 @@ fn columnSumGW(i:u32){
  s.y=floodedGW(j,point,s);coastView[i]=s;
  let thickness=joinedB(point);
  drawnSeaGW[i]=vec4f(s.x+s.y+thickness,curGW(i).y,s.y,0.);}
-fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
- let j=vec2i(i32(i%32u),i32(i/32u));let origin=j*12;
- var top=-100.;var low=100.;
- for(var z=-1;z<=12;z++){
-  let start=cvSurfGW+idx(origin+vec2i(0,z));
-  for(var x=-1;x<=12;x++){
-   let h=coastView[start+u32(clamp(origin.x+x,0,383))-u32(origin.x)].x;
-   top=max(h,top);low=min(low,h);}}
- let base=j*6-vec2i(0,18);var plume=0.;var roof=-2.;
- if base.y>= -6&&base.y<=108{
-  for(var z=-1;z<=6;z++){for(var x=-1;x<=6;x++){
-    let index=headIdB(base+vec2i(x,z));let sample=shGetGW(index);
-    plume=max(plume,sample.z);roof=max(roof,sample.y);}}}
-
- coastView[cvTileGW+i]=vec4f(top+.003,low-.003,plume,roof);}
-fn bayBoundsGW(i:u32){if controls[10].z>.5{return;}let base=cvBigGW+2u*(i%4u)+16u*(i/4u);var h=coastView[base];for(var k=1u;k<4u;k++){let v=coastView[base+k%2u+8u*(k/2u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[cvBayGW+i]=h;}
-fn wideBoundsGW(i:u32){if controls[10].z>.5{return;}var h=vec4f(-100.,100.,0.,-100.);let base=cvTileGW+4u*(i%8u)+128u*(i/8u);
- for(var k=0u;k<16u;k++){let v=coastView[base+k%4u+32u*(k/4u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[cvBigGW+i]=h;}
 const cvShoreGW=0u;
 const cvShelfGW=147456u;
 const cvSurfGW=172032u;
@@ -1058,10 +1040,7 @@ const cvShadeGW=319534u;
 const cvAnchorGW=466990u;
 const cvDetailGW=467038u;
 const cvBoilGW=467050u;
-const cvTileGW=614506u;
-const cvBigGW=615530u;
 const cvLensGW=615594u;
-const cvBayGW=1205418u;
 const cvEyeGW=1205434u;
 const cvStampGW=1205435u;
 const cvBedGW=1205436u;

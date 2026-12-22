@@ -1,9 +1,9 @@
 export const passes=[
-{shader:'coarseSeaGW',target:'coarseRayGW',tiers:[1,2]},
-{shader:'traceSeaGW',target:'hitMapGW'},
-{shader:'keepSeaGW',target:'pastSeaGW',tiers:[1,2]},
+{shader:'groundBakeGW',count:262144},
+{shader:'meshVertexGW',count:148225},
+{shader:'meshVertGW',raster:{fragment:'meshFragGW',color:'hitMapGW',depth:'meshDepthGW',args:'meshArgsGW',indices:'meshIndexGW',offset:0,draws:1}},
 {shader:'traceCanopyGW',target:'canopyView'},
 {shader:'traceCoverGW',target:'coverView'},
-{shader:'photo',target:'surface'},
-{shader:'photoFlameGW',target:'surface',when:'fire',replaces:'photo'},
+{shader:'beachGW',target:'surface'},
+{shader:'beachFlameGW',target:'surface',when:'fire',replaces:'beachGW'},
 {shader:'overlay',target:'display'}]

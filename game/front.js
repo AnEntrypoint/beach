@@ -154,9 +154,6 @@ export const passes=[
 
 {shader:'classifyWashGW',count:2304},
 {shader:'prepareViewGW',count:1},
-{shader:'boundSeaGW',count:1024},
-{shader:'wideBoundsGW',count:64},
-{shader:'bayBoundsGW',count:16},
 {shader:'plantBoxGW',target:'treeBoxGW'},
 {shader:'plantRoots',target:'rootStock'},
 {shader:'plantTrisBuildGW',count:27},
