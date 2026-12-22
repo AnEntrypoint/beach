@@ -7,7 +7,7 @@ Plain ES modules and WebGPU, served as files by GitHub Pages from the root of ma
 - `game/` is the game: WGSL lives in each module's `shader` string. `passes`, `buffers` and `textures` exports describe the frame.
 - `runtime/link.js` assembles one WGSL module per pass from the declarations that pass reaches. `runtime/gpu.js` owns buffers, textures, pipelines and the frame. `runtime/input.js` owns keys, pointer, touch, gamepad and buttons.
 - `runtime/main.js` runs input, game logic and audio on the page. `runtime/renderer.js` drives the GPU, inside `runtime/worker.js` when the browser allows, reached through `runtime/remote.js`. Workers ignore import maps, so game code imports by relative path.
-- `runtime/basis.js` loads KTX2 textures and unpacks the plant model. `vendor/` holds the Basis transcoder. `tools/` rebuilds the small, KTX2 and packed plant assets; the `.glb` in `game/cdn` is its input and is not fetched.
+- `runtime/basis.js` loads KTX2 textures and `runtime/plants.js` unpacks the plant model. `runtime/bake.js` generates the textures on the GPU (`?assets=generated`, which also builds the plants from their generators). `vendor/` holds the Basis transcoder. `tools/` rebuilds the small, KTX2 and packed plant assets; the `.glb` in `game/cdn` is its input and is not fetched.
 - `runtime/settings.js` holds the tuning values the Spawn project kept in its `.yml` files.
 
 ## Contract the shaders rely on
@@ -36,8 +36,13 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 ## Performance
 
 - The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
-- Quality tier: `tierGW()` in WGSL, `controls[11]` = tier, sim dt, air bank, small grid. 0 is the original picture and must stay pixel-identical; 1 is the default; 2 is low.
-- Check tier 0 with a screenshot diff of `?bench=1`, `?bench=2` and `?bench=5` against the previous commit; two runs of one route are identical. Look at tiers 1 and 2 by eye.
+- Quality tier: `tierGW()` in WGSL, `controls[11]` = tier, sim dt, air bank, small grid. 0 is the original picture; 1 is the default; 2 is low.
+- The owner accepts differences under 5%. Compare tier 0 screenshots of `?bench=1`, `?bench=2` and `?bench=5` against the previous commit; two runs of one route are identical. Look at tiers 1 and 2 by eye.
+- A buffer pass marked `inPlace:true` writes the current copy, so its buffer is not doubled; its function must never read its own target. `strandState` lives inside `drawnSeaGW`, which nothing reads between the first wave stage and its rewrite.
+- Packed buffer variants (tiers 1 and 2) would move the tier 0 sea by over 5%, so they stay off tier 0.
+- Plant data is quantised on every tier; measured difference on tier 0 is 0.00%.
+- Grains (`game/grains.js`) are visual only and never write `shore`. They need 9 storage buffers, so a device limited to 8 does not draw them.
+- Generated textures differ from the files by 6% on sand, so files are the default.
 - A pass may set `every` (per tier), `tiers`, `when`, `sim` or `indirect`. `sim` passes run on the fixed tick (60 Hz, 30 Hz on tier 2), and anything that alternates between frames has to follow that tick.
 - `keepGW` holds -1 for "not sampled". `opticsSeenGW` holds the last run's wet flags and grid origin, which keeps skipped optics tiles zero. `listOpticsGW`, `markOpticsGW` and `wetOpticsGW` share one `every` cadence.
 - Plant wind is stepped on tiers 1 and 2 and traced pixels are reused between steps. Anything new that changes the plant image must be added to `stampGroveGW`.
@@ -45,10 +50,10 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - `photo` takes about 19 s to compile on a cold shader cache, so on desktop the phone renderer stands in (`standIn` passes) while the `late` passes compile. Bench mode waits for the real ones.
 - `tierGW()` is replaced at link time by the page's tier.
 - Timing mode splits every compute step into its own pass, so its total is a little higher than normal play.
-- Tier 0 uses the original textures; tiers 1 and 2 use KTX2 where the GPU supports BC or ASTC. Textures with `later` show a flat stand-in until they arrive, except in bench mode.
+- Desktop uses KTX2 where the GPU supports BC or ASTC for rock face, leaf, sand and sky; phones, rock relief and palm bark use the originals. Textures with `later` show a flat stand-in until they arrive, except in bench mode.
 - Asset names carry the sha256 of their bytes and `sw.js` caches them forever, so a changed asset needs a new name.
 - A new module needs a `modulepreload` line in `index.html`.
-- Not done, with reasons: separate sea, sand and sky passes (each pass clears its target, and branches already skip the work); quantised plant vertices and packed simulation buffers (both would change tier 0).
+- Not done, with reasons: separate sea, sand and sky passes (each pass clears its target, and branches already skip the work).
 
 ## Code rules
 

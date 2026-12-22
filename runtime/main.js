@@ -10,7 +10,7 @@ import { createScale } from './scale.js';
 import { createStats } from './stats.js';
 import * as navigatorB from '../game/navigatorB.js';
 
-const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough'];
+const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'beach', 'look', 'barrelLight', 'pocket', 'bough', 'grains'];
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };
@@ -64,6 +64,7 @@ async function start() {
     tier: options.tier,
     small: pointer.touch,
     eager: options.bench !== null,
+    generated: options.generated,
     progress: (done, total) => say('Building the tide… ' + done + ' of ' + total),
     lost: message => say('The graphics device was lost. Reload the page. ' + message),
   };

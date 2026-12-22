@@ -1,7 +1,14 @@
+export const variants={
+compactDriveGW:{tiers:[1,2],shader:`
+var<storage,read> foamDrive:array<vec2u>;
+fn fdGW(i:u32)->vec4f{let a=foamDrive[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+fn fdStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=driveFoam(openDriveGW(old),i,dt);return vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
+fn openDriveGW(a:vec2u)->vec4f{return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+`}}
 export const shader=`
 fn foamFlowB(i:u32,speed:f32)->vec2f{
  let depthB=shore[i].y; if depthB<=.002{return vec2f(0.);}
- let v=current[i];
+ let v=curGW(i);
  let rush=smoothstep(.42,1.85,speed)*smoothstep(.002,.038,shore[i].y);
  let gain=controls[4].z*rush*smoothstep(.0,.58,v.y)*(.39+.34*saturate(v.z+breakerOldGW(i)));
  let carry=v.xy*(.98+min(gain,1.95/max(.01,speed)));
@@ -10,14 +17,14 @@ fn foamFlowB(i:u32,speed:f32)->vec2f{
  let upstream=waterCell(j-d);let downstream=waterCell(j+2*d);
  let drop=upstream-downstream;
  let shoulder=smoothstep(.02,.26,waterCell(j)-downstream)*smoothstep(.08,.43,drop);
- let activeFoam=max(v.z,max(current[idx(j+d)].z,breakerOldGW(i)));
+ let activeFoam=max(v.z,max(curGW(idx(j+d)).z,breakerOldGW(i)));
  let roller=shoulder*smoothstep(.08,.58,activeFoam)*smoothstep(.065,.32,shore[i].y)*smoothstep(.03,.49,v.y);
 
  let boreSpeed=clamp(.52*max(v.y,0.)+.86*sqrt(9.81*max(.0,shore[i].y)),1.45,3.68);
  let back=vec2f(.55*v.x,boreSpeed);
 
  let fallB=upstream-waterCell(j);
- let toeB=smoothstep(.018,.19,fallB)*smoothstep(.05,.28,drop)*smoothstep(.08,.56,current[idx(j-d)].y)*smoothstep(.018,.13,shore[i].y);
+ let toeB=smoothstep(.018,.19,fallB)*smoothstep(.05,.28,drop)*smoothstep(.08,.56,curGW(idx(j-d)).y)*smoothstep(.018,.13,shore[i].y);
  let plungeB=vec2f(carry.x,max(carry.y,controls[4].z*clamp(1.65*sqrt(9.81*max(.0,drop)),.8,3.85)));
  let breakingB=mix(mix(carry,back,roller*(1.-toeB)*smoothstep(.44,.88,shore[i].y)),plungeB,toeB);
 
@@ -32,8 +39,8 @@ fn foamFlowB(i:u32,speed:f32)->vec2f{
  if depthB>.09 && speed+activeFoam>.06{
  let sideB=vec2i(2,0);
  let acrossB=waterCell(j-sideB)-waterCell(j+sideB);
- let deltaSide=current[idx(j+sideB)].xy-current[idx(j-sideB)].xy;
- let deltaLong=current[idx(j+d)].xy-current[idx(j-d)].xy;
+ let deltaSide=curGW(idx(j+sideB)).xy-curGW(idx(j-sideB)).xy;
+ let deltaLong=curGW(idx(j+d)).xy-curGW(idx(j-d)).xy;
  let shearB=clamp(deltaSide.y-deltaLong.x,-1.,1.);
  let slopePull=vec2f(acrossB,drop);
  let energetic=smoothstep(.015,.155,length(slopePull)+.045*abs(shearB))*smoothstep(.09,.36,shore[i].y)*smoothstep(.06,.48,length(v.xy)+activeFoam);
@@ -47,22 +54,22 @@ fn foamFlowB(i:u32,speed:f32)->vec2f{
  let faceLock=max(max(roller,toeB)*smoothstep(.035,.14,drop),smoothstep(.07,.46,v.y)*smoothstep(.025,.23,activeFoam)*smoothstep(.04,.21,shore[i].y));
  return mix(flowing,vec2f(carry.x,boreSpeed),faceLock)*smoothstep(.002,.022,shore[i].y);}
 
-fn pushedGW(j:vec2i,shift:vec2i)->vec4f{if all(shift==vec2i(0)){return filmPush_previous[idx(j)];}let q=clamp(j,vec2i(0),vec2i(383))+shift;if any(q<vec2i(0))||any(q>=vec2i(384)){return vec4f(0.);}return filmPush_previous[idx(q)];}
+fn pushedGW(j:vec2i,shift:vec2i)->vec4f{if all(shift==vec2i(0)){return fpGW(idx(j));}let q=clamp(j,vec2i(0),vec2i(383))+shift;if any(q<vec2i(0))||any(q>=vec2i(384)){return vec4f(0.);}return fpGW(idx(q));}
 fn stepPush(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  if controls[3].w>0.{return vec4f(0.);}
  let j=vec2i(i32(i%N),i32(i/N));let e=vec2i(5,0);let h=min(dt,.0372);
  let shiftGW=vec2i(round((gridB()-shore[147458u].xy)*12.));let prev=pushedGW(j,shiftGW);
  let around=.25*(pushedGW(j-e,shiftGW)+pushedGW(j+e,shiftGW)+pushedGW(j-e.yx,shiftGW)+pushedGW(j+e.yx,shiftGW));
- let leadingV=current[idx(j-e.yx)].xy;let stream=.25*(current[idx(j-e)].xy+current[idx(j+e)].xy+leadingV+current[idx(j+e.yx)].xy);
- let mean=mix(stream,current[i].xy,.28);
+ let leadingV=curGW(idx(j-e.yx)).xy;let stream=.25*(curGW(idx(j-e)).xy+curGW(idx(j+e)).xy+leadingV+curGW(idx(j+e.yx)).xy);
+ let mean=mix(stream,curGW(i).xy,.28);
  let wetBefore=alignedfizz[294912u+i].w;
  var returning=vec2f(0.);if shore[i].y>.003{returning=returnFlowB(i);}
- let speedGW=length(current[i].xy);
+ let speedGW=length(curGW(i).xy);
  alignedfizz[294912u+i]=vec4f(alignedfizz[294912u+i].x,returning,speedGW);
  var flow=vec2f(0.);if shore[i].y>.002{flow=foamFlowB(i,speedGW);}
 
  let behindB=j-2*e.yx;
- let crestSpeedB=max(current[idx(behindB)].y,leadingV.y);
+ let crestSpeedB=max(curGW(idx(behindB)).y,leadingV.y);
  var advancingB=0.;var runB=0.;
  if crestSpeedB>.045 && shore[i].y>.003{
  advancingB=smoothstep(.045,.34,crestSpeedB)*smoothstep(.012,.105,waterCell(behindB)-waterCell(j+e.yx))*smoothstep(.003,.033,shore[i].y);
@@ -102,7 +109,7 @@ fn returnFlowB(i:u32)->vec2f{
  for(var k=-1;k<=1;k++){for(var m=-1;m<=1;m++){
  let id=idx(j+vec2i(k,m));
  let w=smoothstep(.002,.012,shore[id].y)*f32((3-2*abs(k))*(3-2*abs(m)));
- flow+=current[id].xy*w;sum+=w;}}
+ flow+=curGW(id).xy*w;sum+=w;}}
  let v=flow/max(.00001,sum);
  return v*min(1.,4.8/max(.0001,length(v)))*smoothstep(.003,.0045,shore[i].y);}
 fn incomingFlowB(v:vec2f,i:u32)->vec2f{
@@ -110,7 +117,7 @@ fn incomingFlowB(v:vec2f,i:u32)->vec2f{
  let flowLen=length(v);
 
  let beachB=1.-smoothstep(.07,.255,shore[i].y);
- let push=filmPush[i].xy;
+ let push=fpGW(i).xy;
  let coastLimit=min(flowLen*1.28,max(flowLen,dot(push,v)/max(.00001,flowLen)));
  let available=mix(max(flowLen,length(push)),coastLimit,beachB);
  let surge=mix(flowLen,available,smoothstep(.015,.18,v.y));
@@ -119,17 +126,19 @@ fn incomingFlowB(v:vec2f,i:u32)->vec2f{
  if shore[i].y<=.09 || (push.y<=localFlow.y+.17 && push.y>=0.){return localFlow;}
  let j=vec2i(i32(i%N),i32(i/N));let axis=vec2i(0,1);
  let high=j-8*axis;let head=max(waterCell(high),waterCell(j-4*axis))-waterCell(j);
- let following=max(current[idx(high)].y,current[idx(j-4*axis)].y);
+ let following=max(curGW(idx(high)).y,curGW(idx(j-4*axis)).y);
  let bore=smoothstep(.026,.17,head)*smoothstep(.11,.63,following)*smoothstep(.09,.31,shore[i].y);
  let run=push*min(1.,5.3/max(.001,length(push)));
  return mix(localFlow,run,bore*smoothstep(.17,.86,run.y-localFlow.y));}
 
 var<storage,read> foamDrive:array<vec4f>;
+fn fdGW(i:u32)->vec4f{return foamDrive[i];}
+fn fdStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return driveFoam(old,i,dt);}
 
 fn ebbSlotGW(j:vec2i,delta:vec2i)->vec4f{
  let q=clamp(j,vec2i(0),vec2i(383))+delta;
  if any(q<vec2i(0))||any(q>=vec2i(384)){return vec4f(0.);}
- return foamDrive_previous[idx(q)];}
+ return fdGW(idx(q));}
 fn priorEbbB(p:vec2f,delta:vec2i)->vec4f{
  let j=vec2i(floor(p));let f=fract(p);let x=vec2i(1,0);
  return mix(mix(ebbSlotGW(j,delta),ebbSlotGW(j+x,delta),f.x),mix(ebbSlotGW(j+x.yx,delta),ebbSlotGW(j+1,delta),f.x),f.y);}
@@ -201,7 +210,7 @@ fn capTapGW(n:u32,factor:f32)->f32{
  let f=earlierGW(n);let split=splitFoamGW(f,n,factor);if split<=0.{return f.z;}return f.z+split*survivesGW(n);}
 fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  if controls[3].w>0.{return vec4f(0.);}
- let j=vec2i(i32(i%N),i32(i/N));let v=current[i];let depthF=shore[i].y;let tick=min(.0372,dt);
+ let j=vec2i(i32(i%N),i32(i/N));let v=curGW(i);let depthF=shore[i].y;let tick=min(.0372,dt);
 
  let lingerB=clamp(controls[7].x,1.,5.);
 
@@ -213,12 +222,12 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
   return vec4f(0.,0.,select(0.,coreB,coreB>.00009),-min(5.,dryingB));}
  let wet=smoothstep(.003,.022,depthF);
  let intake=wet*max(smoothstep(.13,.36,depthF),smoothstep(.06,.41,v.y));
- let flowHere=foamDrive[i];
+ let flowHere=fdGW(i);
  let a=vec2f(j)-12.*tick*flowHere.xy;let c=vec2i(floor(a));let w=fract(a);
  let factor=1.-exp(-tick*1.14);
  let ex=vec2i(1,0);let ez=ex.yx;
- let dx=6.*(current[idx(j+ex)].xy-current[idx(j-ex)].xy);
- let dz=6.*(current[idx(j+ez)].xy-current[idx(j-ez)].xy);
+ let dx=6.*(curGW(idx(j+ex)).xy-curGW(idx(j-ex)).xy);
+ let dz=6.*(curGW(idx(j+ez)).xy-curGW(idx(j-ez)).xy);
  let divergence=clamp(dx.x+dz.y,-3.,4.);
 
  let t00=idx(c);let t10=idx(c+ex);let t01=idx(c+ez);let t11=idx(c+1);
@@ -252,8 +261,8 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let faceDropB=topH-downB;
  let bendB=topH*2.-backH-downB;
  let offshoreB=smoothstep(.14,.42,depthF);
- let frontV=dot(current[idx(j+spanB)].xy,normalB);
- let incomingB=max(dot(v.xy,normalB),dot(current[idx(j-halfB)].xy,normalB));
+ let frontV=dot(curGW(idx(j+spanB)).xy,normalB);
+ let incomingB=max(dot(v.xy,normalB),dot(curGW(idx(j-halfB)).xy,normalB));
  let closingB=incomingB-frontV;
  let summitB=(1.-smoothstep(.009,.069,belowPeakB))*smoothstep(.028,.16,faceDropB)*smoothstep(.018,.105,bendB);
  let closingFlowB=smoothstep(.055,.49,closingB)*smoothstep(.075,.5,incomingB);
@@ -280,7 +289,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let compressionF=smoothstep(.055,.34,waterCell(rear)-waterCell(j+vec2i(0,2)));
  let backF=j-vec2i(0,7);
  let fallF=smoothstep(.025,.23,waterCell(backF)-waterCell(j));
- let foamFront=max(compressionF,fallF*.79)*smoothstep(.095,.67,max(current[idx(rear)].y,current[idx(backF)].y))*smoothstep(.021,.13,depthF)*max(.64*fallF,max(v.z,current[idx(rear)].z));
+ let foamFront=max(compressionF,fallF*.79)*smoothstep(.095,.67,max(curGW(idx(rear)).y,curGW(idx(backF)).y))*smoothstep(.021,.13,depthF)*max(.64*fallF,max(v.z,curGW(idx(rear)).z));
  let turnover=mix(1.,max(1.,controls[5].y),smoothstep(.32,1.53,alignedfizz[294912u+i].w+.69*v.z));
 
  let shear=min(6.,length(vec2f(dx.x-dz.y,dx.y+dz.x)));
@@ -293,7 +302,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let faceRunB=smoothstep(.012,.105,waterCell(j-4*ez)-waterCell(j+7*ez));
  let rollRunB=max(crownB,faceRunB*(1.-smoothstep(.03,.26,belowPeakB)));
 
- let toeRushB=fallF*smoothstep(.08,.56,current[idx(backF)].y)*smoothstep(.12,.38,depthF)*ridingB;
+ let toeRushB=fallF*smoothstep(.08,.56,curGW(idx(backF)).y)*smoothstep(.12,.38,depthF)*ridingB;
 
  let forwardRaftB=smoothstep(.18,.35,depthF)*smoothstep(1.14,2.65,flowHere.y-v.y);
  let runningB=ridingB*smoothstep(.001,.01,prev.y)*max(max(rollRunB,max(toeRushB,forwardRaftB)),.72*(1.-smoothstep(.055,.15,depthF))*smoothstep(.018,.2,v.y));
@@ -355,17 +364,17 @@ fn oldPatchGW(i:u32,shift:vec2i)->vec4f{
  let a=strandSmooth[idx(j)];return vec4f(a.xy-vec2f(shift),a.zw);}
 fn patchVelocityB(i:u32)->vec2f{
  let j=vec2i(i32(i%N),i32(i/N));let live=foamNowGW(i).y;let cap=foamNowGW(i).z;
- let incoming=foamDrive[i].xy;let outgoing=foamDrive[i].zw;
+ let incoming=fdGW(i).xy;let outgoing=fdGW(i).zw;
  if live<=.0001 || incoming.y<=.006{return mix(incoming,outgoing,cap/max(.000001,cap+live));}
  let right=vec2i(1,0);let forward=right.yx;
- let across=6.*(current[idx(j+right)].xy-current[idx(j-right)].xy);
- let along=6.*(current[idx(j+forward)].xy-current[idx(j-forward)].xy);
+ let across=6.*(curGW(idx(j+right)).xy-curGW(idx(j-right)).xy);
+ let along=6.*(curGW(idx(j+forward)).xy-curGW(idx(j-forward)).xy);
  let spin=clamp(across.y-along.x,-4.,4.);
  let compression=smoothstep(.03,2.7,-across.x-along.y);
  let fast=smoothstep(.035,1.68,length(incoming));
 
  let beachB=1.-smoothstep(.09,.32,shore[i].y);
- let progressB=min(max(0.,current[i].y),max(0.,incoming.y));
+ let progressB=min(max(0.,curGW(i).y),max(0.,incoming.y));
  let advancingB=smoothstep(.12,1.38,progressB)*progressB/max(.001,length(incoming));
  let shoreGainB=controls[6].z*advancingB;
  let crestGainB=smoothstep(.006,.19,incoming.y)*(.16+.26*fast+.14*compression);
@@ -376,7 +385,7 @@ fn patchVelocityB(i:u32)->vec2f{
  let mass=cap+live;
  return mix(frontVelocity,outgoing,cap/max(.000001,mass));}
 fn layStrand(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
- if foamNowGW(i).y+foamNowGW(i).z<.00004&&all(foamDrive[i]==vec4f(0.)){return vec4f(-20.);}
+ if foamNowGW(i).y+foamNowGW(i).z<.00004&&all(fdGW(i)==vec4f(0.)){return vec4f(-20.);}
  let a=scrollStrand(vec4f(0.),i,dt);let j=vec2i(i32(i%N),i32(i/N));
 
  if any(abs(a.xy-vec2f(j))>vec2f(.501)){return vec4f(-20.);}
@@ -393,7 +402,7 @@ fn movePatchB(i:u32,stageB:i32)->vec4f{
  let row=u32(clamp(j.y+y,0,383))*N;
  for(var x=-1;x<=1;x++){
  let q=row+u32(clamp(j.x+x,0,383));var a=vec4f(-20.);
- if stageB==0{a=strandState[q];}else if stageB==1{a=alignedfizz[294912u+q];}else{a=drawnSeaGW[q];}
+ if stageB==0{a=drawnSeaGW[q];}else if stageB==1{a=alignedfizz[294912u+q];}else{a=drawnSeaGW[q];}
  if a.x< -.5||a.y< -.5{continue;}
 
  let offset=floor(a.xy+.5)-n;

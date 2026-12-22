@@ -1,6 +1,7 @@
 import { library, closure } from './link.js';
 import { createTimer } from './timer.js';
 import { createPresenter } from './present.js';
+import { bakeTextures, bakedNames } from './bake.js';
 import { compressedFeatures, supportsCompressed, loadCompressed } from './basis.js';
 
 const FEATURE_ENABLES = { 'shader-f16': 'f16', subgroups: 'subgroups' };
@@ -48,7 +49,7 @@ function mipmapper(device) {
   };
 }
 
-export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager }) {
+export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated }) {
   const timer = timed ? createTimer(device) : null;
   const presenter = createPresenter(device, canvasFormat);
   const sources = modules.map(m => m.shader).filter(Boolean);
@@ -59,12 +60,13 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     for (const variant of Object.values(module.variants ?? {})) {
       if (variant.needs && !device.features.has(variant.needs)) continue;
       if (variant.tiers && !variant.tiers.includes(tier)) continue;
+      if (variant.storage > device.limits.maxStorageBuffersPerShaderStage) continue;
       for (const [name, decl] of library([variant.shader])) decls.set(name, { ...decl, needs: variant.needs });
     }
   }
   decls.set('tierGW', library(['fn tierGW()->u32{return ' + tier + 'u;}']).get('tierGW'));
   const chosen = passes.filter(p => p.target !== 'display' && (!p.tiers || p.tiers.includes(tier)));
-  const targets = new Set(chosen.map(p => p.target).filter(t => t in bufferSpecs));
+  const targets = new Set(chosen.filter(p => !p.inPlace).map(p => p.target).filter(t => t in bufferSpecs));
   const buffers = new Map(), images = new Map(), screens = new Map();
   const samplers = Object.fromEntries(Object.entries(SAMPLERS).map(([k, v]) => [k, device.createSampler(v)]));
   const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT;
@@ -87,7 +89,8 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   const loadedTextures = [];
   const uploadCompressed = async (name, spec) => {
     if (tier === 0 || !spec.compressed || !supportsCompressed(device)) return false;
-    const path = small && spec.compressed.small ? spec.compressed.small : spec.compressed.source;
+    const path = small ? spec.compressed.small : spec.compressed.source;
+    if (!path) return false;
     const texture = await loadCompressed(device, new URL('../game/' + path, import.meta.url)).catch(error => console.error(error));
     if (texture) {
       images.set(name, texture.createView());
@@ -109,7 +112,8 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     images.set(name, texture.createView());
     loadedTextures.push(texture);
   };
-  const pictures = Object.entries(textureSpecs).filter(([, s]) => s.source);
+  const baking = generated ? bakeTextures(device, { small }) : {};
+  const pictures = Object.entries(textureSpecs).filter(([name, s]) => s.source && !(generated && bakedNames.includes(name)));
   const streamed = pictures.filter(([, spec]) => spec.later && !eager);
   await Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
   for (const [name, spec] of streamed) {
@@ -152,7 +156,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     };
 
     for (const decl of body) {
-      if (decl.storage) storage(decl.name, decl.storage.access, decl.storage.type, bufferNamed(decl.name), 0);
+      if (decl.storage) storage(decl.name, pass.inPlace && decl.name === target ? 'read_write' : decl.storage.access, decl.storage.type, bufferNamed(decl.name), 0);
       else code += decl.text + '\n';
     }
     for (const used of outside) {
@@ -180,8 +184,8 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
         const buffer = bufferNamed(target);
         count = pass.count ?? buffer.count;
         const element = decls.get(target).storage.type.match(/^array<(.*)>$/)[1];
-        storage('next_', 'read_write', 'array<' + element + '>', buffer, 1);
-        code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){let i=g.x;if i>=pass_.count{return;}next_[i]=' + name + '(' + target + '[i],i,pass_.dt);}\n';
+        if (!pass.inPlace) storage('next_', 'read_write', 'array<' + element + '>', buffer, 1);
+        code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){let i=g.x;if i>=pass_.count{return;}' + (pass.inPlace ? target : 'next_') + '[i]=' + name + '(' + target + '[i],i,pass_.dt);}\n';
       } else {
         count = pass.count;
         code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){if g.x>=pass_.count{return;}' + name + '(g.x);}\n';
@@ -212,7 +216,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       return found;
     };
     const every = pass.every?.[tier] ?? 1;
-    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, when: pass.when, indirect: pass.indirect };
+    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, indirect: pass.indirect };
   }
 
   let built = 0, sharp = false;
@@ -227,7 +231,11 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const failed = results.filter(r => r.status === 'rejected').map(r => r.reason.message);
     if (failed.length) throw new Error(failed.join('\n'));
   }
-  await compile(false);
+  const [baked] = await Promise.all([baking, compile(false)]);
+  for (const [name, texture] of Object.entries(baked)) {
+    images.set(name, texture.createView());
+    loadedTextures.push(texture);
+  }
   compile(true).then(() => { sharp = true; }).catch(error => console.error(error));
   for (const [name, spec] of streamed) upload(name, spec).then(forget).catch(error => console.error(error));
 
@@ -279,7 +287,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       compute.setBindGroup(0, step.bindGroup());
       if (step.indirect) compute.dispatchWorkgroupsIndirect(bufferNamed(step.indirect[0]).copies[0], step.indirect[1]);
       else compute.dispatchWorkgroups(step.groups);
-      if (step.target) buffers.get(step.target).current ^= 1;
+      if (step.target && !step.inPlace) buffers.get(step.target).current ^= 1;
     }
     close();
     if (scaled) presenter.draw(encoder, output, timer?.writes('upscale'));
@@ -322,8 +330,9 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       if (screen) bytes += screen.texture.width * screen.texture.height * bytesPerTexel[spec.format];
     }
     for (const texture of loadedTextures) {
-      const block = texture.format.startsWith('bc') || texture.format.startsWith('astc') ? 1 : bytesPerTexel[texture.format];
-      bytes += texture.width * texture.height * block * 4 / 3;
+      const astc = texture.format.match(/^astc-(\d+)x(\d+)/);
+      const block = astc ? 16 / (astc[1] * astc[2]) : texture.format.startsWith('bc') ? 1 : bytesPerTexel[texture.format];
+      bytes += texture.width * texture.height * block * (texture.mipLevelCount > 1 ? 4 / 3 : 1);
     }
     return Math.round(bytes);
   }

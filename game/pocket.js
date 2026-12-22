@@ -45,10 +45,10 @@ fn pocketLightGW(p:Pixel)->vec4f{
  if high-low>max(.018,.035*low){d=pocketRayGW(p).x;}
  let r=viewRay(p.uv);let sun=normalize(vec3f(.187,.068,-1.));
  let tree=textureSampleLevel(groveView,nearestSampler,p.uv,0.);
- if tree.w>.01&&tree.w<min(179.,select(d,160.,d<0.)){return vec4f(tree.rgb*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
+ if tree.w>.01&&tree.w<min(179.,select(d,160.,d<0.)){return vec4f(grainOverGW(tree.rgb,p.uv)*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
 
  var sky=vec3f(0.);if d<=0.||d>30.{sky=skyB(r);}var rgb=sky;
- if d<=0.&&coastView[1355210u].w>=0.{return vec4f(sky*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
+ if d<=0.&&coastView[1355210u].w>=0.{return vec4f(grainOverGW(sky,p.uv)*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
  if d>0.{
  let q=eyeB()+r*d;let u=q.xz;let b=terrainB(u);let g=.04+.002*d;
  var norm=vec3f(0.);
@@ -70,4 +70,4 @@ fn pocketLightGW(p:Pixel)->vec4f{
  rgb=mix(rgb,sky,smoothstep(30.,170.,d));}
  if coastView[1355210u].w<0.{rgb=mix(vec3f(.005,.15,.18),rgb,exp(-max(0.,select(d,20.,d<0.))*.81));}
  if !all(rgb>=vec3f(0.))||!all(rgb<vec3f(100.)){rgb=mix(vec3f(.025,.19,.21),skyB(r),.36);}
- return vec4f(rgb*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}`
+ return vec4f(grainOverGW(rgb,p.uv)*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}`

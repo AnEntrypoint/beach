@@ -1,3 +1,18 @@
+export const variants={
+compactRippleGW:{tiers:[1,2],shader:`
+var<storage,read> capillary:array<vec2u>;
+fn byteFlowGW(v:vec2f)->u32{return pack4x8snorm(vec4f(v/8.,0.,0.))&65535u;}
+fn flowByteGW(c:u32)->vec2f{return unpack4x8snorm(c).xy*8.;}
+fn keptFlowGW(v:vec2f)->vec2f{return flowByteGW(byteFlowGW(v));}
+fn openCapGW(c:vec2u)->vec4f{return vec4f(bitcast<f32>(c.x),unpack2x16float(c.y).x,flowByteGW(c.y>>16u));}
+fn capGW(i:u32)->vec4f{return openCapGW(capillary[i]);}
+fn capStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=wavelet(openCapGW(old),i,dt);return vec2u(bitcast<u32>(v.x),(pack2x16float(vec2f(v.y,0.))&65535u)|(byteFlowGW(v.zw)<<16u));}
+`},
+compactOpticsGW:{tiers:[1,2],shader:`
+var<storage,read_write> optics:array<vec2u>;
+fn opGetGW(i:u32)->vec4f{let a=optics[i];let z=bitcast<f32>(a.y);return vec4f(unpack2x16float(a.x),abs(z),select(0.,1.,z>0.));}
+fn opPutGW(i:u32,v:vec4f){optics[i]=vec2u(pack2x16float(v.xy),bitcast<u32>(select(-v.z,v.z,v.w>.5)));}
+`}}
 export const shader=`
 fn wrapRippleB(j:vec2i)->vec2i{
  let a=j%768;return select(a,a+768,a<vec2i(0));}
@@ -9,9 +24,14 @@ fn localRippleB(i:u32)->vec2i{
 fn priorRippleGW(j:vec2i,k:i32,shift:vec2i)->vec4f{
  let prior=j+shift;
  if any(prior<vec2i(0))||any(prior>=vec2i(768)){return vec4f(0.);}
- return capillary_previous[u32(k)];}
+ return capGW(u32(k));}
 var<storage,read> capillary:array<vec4f>;
-var<storage,read_write> optics:array<vec4f>;
+fn capGW(i:u32)->vec4f{return capillary[i];}
+fn capStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return wavelet(old,i,dt);}
+fn keptFlowGW(v:vec2f)->vec2f{return v;}
+var<storage,read_write> optics:array<array<f32,3>>;
+fn opGetGW(i:u32)->vec4f{let a=optics[i];return vec4f(a[0],a[1],abs(a[2]),select(0.,1.,a[2]>0.));}
+fn opPutGW(i:u32,v:vec4f){optics[i]=array<f32,3>(v.x,v.y,select(-v.z,v.z,v.w>.5));}
 fn ixR(j:vec2i)->u32{let c=vec2u(clamp(j,vec2i(0),vec2i(767)));return c.x+c.y*768u;}
 
 fn rippleBatchGW(i:u32){if i<147456u{if tierGW()!=1u||!restTickGW(){rippleInputsGW(i);}}else{columnSumGW(i-147456u);}}
@@ -24,7 +44,7 @@ fn rippleInputsGW(i:u32){let cell=shore[i];let h=cell.y;
  let ahead=shore[idx(j+vec2i(0,2))];let behind=shore[idx(j-vec2i(0,2))];
  let drop=behind.x+behind.y-ahead.x-ahead.y;
  let exposed=drop>.012&&h>.18&&controls[7].w>=1000.;
- alignedfizz[294912u+i]=vec4f(h,length(current[i].xy),openSeaB(cell.x),f32(code+select(0u,16u,exposed)));}
+ alignedfizz[294912u+i]=vec4f(h,length(curGW(i).xy),openSeaB(cell.x),f32(code+select(0u,16u,exposed)));}
 fn wetRippleGW(i:u32){let base=vec2i(i32(i%48u),i32(i/48u))*8;var wet=0u;
 
  for(var y=-1;y<=8;y++){for(var x=-1;x<=8;x++){if shore[idx(base+vec2i(x,y))].y>=.002{wet=1u;break;}}if wet!=0u{break;}}
@@ -34,7 +54,7 @@ fn noRipplesGW(j:vec2i)->bool{let tile=vec2u(j)/16u;return dryBlocksGW[2304u+til
 fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);let j=localRippleB(i);if noRipplesGW(j){return vec4f(0.);}
  let site=u32(j.x/2+384*(j.y/2));let patchInfo=alignedfizz[294912u+site];let h=patchInfo.x;
  if h<.002||controls[3].w>0.{return vec4f(0.);}
- let tick=min(.0372,dt);let flow=current[site];let speed=patchInfo.y;
+ let tick=min(.0372,dt);let flow=curGW(site);let speed=patchInfo.y;
  let vel=flow.xy/(1.+speed*1.32);
 
  let shift=vec2i(round((gridB()-alignedshore[select(147457u,147458u,tierGW()==1u)].xy)*24.));
@@ -45,8 +65,8 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  let ox=dx*vec2i(left,right);let oy=dy*vec2i(down,up);
  let back=vel<vec2f(0.);let f=abs(vel)*(24.*tick);
  let diagonal=k+select(ox.x,ox.y,back.x)+select(oy.x,oy.y,back.y);
- var old=unused;var l=capillary_previous[u32(k+ox.x)];var r=capillary_previous[u32(k+ox.y)];
- var b=capillary_previous[u32(k+oy.x)];var u=capillary_previous[u32(k+oy.y)];var diag=capillary_previous[u32(diagonal)];
+ var old=unused;var l=capGW(u32(k+ox.x));var r=capGW(u32(k+ox.y));
+ var b=capGW(u32(k+oy.x));var u=capGW(u32(k+oy.y));var diag=capGW(u32(diagonal));
  if any(shift!=vec2i(0)){
   let prior=j+shift;
   if any(prior<vec2i(1))||any(prior>vec2i(766)){
@@ -77,7 +97,7 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  if strength>.025{
  let grains=vec2f(foamNoise(p*6.),foamNoise(p.yx*5.1+12.))-.5;
  drive+=mix(.24,1.,smoothstep(.12,.65,h))*(1.-.88*deepChop)*smoothstep(.025,.23,strength)*dot(dir,grains)*(1.08+2.78*min(1.,speed)+1.04*flow.z)*sin(t*16.+foamNoise(p*2.)*6.);}
- let shear=dot(flow.xy-prev.zw,dir);
+ let shear=dot(keptFlowGW(flow.xy)-prev.zw,dir);
  let rate=(prev.y+tick*(lap*194.-prev.x*22.+drive+.24*clamp(shear,-1.,1.)))*exp(-tick*(2.3+.75*speed+5.*(1.-smoothstep(.03,.28,speed))*(1.-smoothstep(.18,.62,h))));
  let height=.012*tanh((prev.x+tick*rate)/.012)*smoothstep(.002,.023,h);
  return vec4f(height,clamp(rate,-.19,.19),flow.xy);}
@@ -114,12 +134,12 @@ fn capIndexGW(p:vec2i)->u32{
  let dirGW=vec2f(controls[9].x,-controls[9].y);
  let depthMaxGW=dot(centreGW,dirGW)*controls[9].w+8.*abs(controls[9].z)+.48;
  let shadowGW=depthMaxGW< -9.||abs(dot(centreGW,vec2f(-dirGW.y,dirGW.x)))>strideLightGW*depthMaxGW+9.*sqrt(1.+strideLightGW*strideLightGW)+.48;
- if live{for(var n=lane;n<324u;n+=256u){rippleHeightsGW[n]=capillary[capIndexGW(origin+vec2i(i32(n%18u),i32(n/18u)))].x;}}
- workgroupBarrier();if !live{optics[i]=vec4f(0.);return;}
+ if live{for(var n=lane;n<324u;n+=256u){rippleHeightsGW[n]=capGW(capIndexGW(origin+vec2i(i32(n%18u),i32(n/18u)))).x;}}
+ workgroupBarrier();if !live{opPutGW(i,vec4f(0.));return;}
  let centreIxGW=local.x+18*local.y+19;
  let k=centreIxGW;let slope=12.*vec2f(rippleHeightsGW[k+1]-rippleHeightsGW[k-1],rippleHeightsGW[k+18]-rippleHeightsGW[k-18]);
- if shadowGW{optics[i]=select(vec4f(0.),vec4f(slope,1.,0.),alignedfizz[294912u+u32(j.x/2+384*(j.y/2))].x>=.002);return;}
- optics[i]=focusB(optics[i],i,controls[7].z,j,centreIxGW,slope);}
+ if shadowGW{opPutGW(i,select(vec4f(0.),vec4f(slope,1.,0.),alignedfizz[294912u+u32(j.x/2+384*(j.y/2))].x>=.002));return;}
+ opPutGW(i,focusB(opGetGW(i),i,controls[7].z,j,centreIxGW,slope));}
 fn focusB(old:vec4f,i:u32,dt:f32,j:vec2i,k:i32,slope:vec2f)->vec4f{
  let infoGW=alignedfizz[294912u+u32(j.x/2+384*(j.y/2))];let h=infoGW.x;if h<.002{return vec4f(0.);}
  let c=rippleHeightsGW[k];let l=rippleHeightsGW[k-1];let r=rippleHeightsGW[k+1];let b=rippleHeightsGW[k-18];let u=rippleHeightsGW[k+18];

@@ -4,11 +4,13 @@ export function readOptions(search) {
   const query = new URLSearchParams(search);
   const quality = query.get('quality');
   const bench = query.has('bench') ? { route: Number(query.get('bench')) || 1, frames: Number(query.get('frames')) || 360 } : null;
+  const tier = TIERS[quality] ?? (bench ? 0 : 1);
   return {
     bench,
+    generated: query.get('assets') === 'generated',
     timed: query.has('stats') || bench !== null,
     shown: query.has('stats') && bench === null,
-    tier: TIERS[quality] ?? (bench ? 0 : 1),
+    tier,
     fast: quality === 'fast',
     fixed: quality === 'sharp' || bench !== null,
     cap: Number(query.get('fps')) || 0,

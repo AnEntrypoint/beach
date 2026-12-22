@@ -1,37 +1,44 @@
-import concurrent.futures
 import hashlib
 import io
+import json
+import os
 import pathlib
 import struct
 import subprocess
 import sys
 import tempfile
-import urllib.request
 
 import numpy as np
 from PIL import Image
 
-from make_small import TEXTURES, halve, psnr
+from make_small import TEXTURES, psnr
 
-ENCODER_SOURCE = 'https://raw.githubusercontent.com/BinomialLLC/basis_universal/v2_1_0/webgl/encoder/build/'
-ENCODER_FILES = {
-    'basis_encoder.js': '19743a4e7419e6f9140b5d9da2a1d5fab116d4c838e417994e515921f70b59ce',
-    'basis_encoder.wasm': '725edb82cd86737211bed1a9124902f065afd4bad87f784476b37f5dad32b6aa',
-}
-RDO_LAMBDA = {'leafSurfaceGW': 1.0}
-UNSAMPLED_CHANNEL = {'rockReliefGW': 2}
-LARGER_THAN_WORTH = {'eveningGW'}
+ENCODER_REPOSITORY = 'https://github.com/BinomialLLC/basis_universal.git'
+ENCODER_COMMIT = '45d5f41015eecd9570d5a3f89ab9cc0037a25063'
+ENCODER_FOLDERS = ['encoder', 'transcoder', 'zstd', 'example', 'example_capi', 'example_transcoding']
 BC7_UNORM_DXGI = 98
+COMMON = ['-ktx2', '-effort', '4', '-xuastc_arith', '-max_threads', '4', '-srgb']
+RECIPES = {
+    'rockFaceGW': ['-ldr_4x4i', '-quality', '92', '-mipmap'],
+    'leafSurfaceGW': ['-ldr_4x4i', '-quality', '95', '-mipmap'],
+    'sandPic': ['-ldr_4x4i', '-xs', '-xp', '-mipmap'],
+    'eveningGW': ['-ldr_8x8i', '-quality', '85'],
+}
 
 
-def fetch_encoder(folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    for name, digest in ENCODER_FILES.items():
-        target = folder / name
-        if not target.exists():
-            urllib.request.urlretrieve(ENCODER_SOURCE + name, target)
-        if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
-            raise SystemExit(f'{target} does not match the pinned encoder release')
+def build_encoder(folder):
+    source, build = folder / 'source', folder / 'build'
+    binary = source / 'bin' / 'basisu'
+    if not binary.exists():
+        subprocess.run(['git', 'clone', '--quiet', '--filter=blob:none', '--no-checkout', ENCODER_REPOSITORY, source], check=True)
+        subprocess.run(['git', '-C', source, 'sparse-checkout', 'set', *ENCODER_FOLDERS], check=True)
+        subprocess.run(['git', '-C', source, 'checkout', '--quiet', ENCODER_COMMIT], check=True)
+        subprocess.run(['cmake', '-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release', '-DSSE=TRUE', '-DOPENCL=FALSE'], check=True)
+        subprocess.run(['cmake', '--build', build, '--target', 'basisu', '--parallel', '4'], check=True)
+    head = subprocess.run(['git', '-C', source, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+    if head != ENCODER_COMMIT:
+        raise SystemExit(f'{source} is not at the pinned encoder release')
+    return binary
 
 
 def decode_bc7(data, width, height):
@@ -41,51 +48,42 @@ def decode_bc7(data, width, height):
     return np.asarray(Image.open(io.BytesIO(header + data)).convert('RGBA'))
 
 
-def quality(decoded, original, name):
-    channels = [0, 1] if name == 'rockReliefGW' else [0, 1, 2]
-    text = f'PSNR {psnr(decoded[..., channels], original[..., channels]):.2f}'
-    if name == 'leafSurfaceGW':
-        text += f' alpha {psnr(decoded[..., 3], original[..., 3]):.2f}'
-    return text
+def quality(decoded, original, cutout):
+    if not cutout:
+        return f'PSNR {psnr(decoded[..., :3], original[..., :3]):.2f}'
+    weight = original[..., 3:] / 255
+    error = (((decoded[..., :3].astype(float) - original[..., :3]) ** 2) * weight).sum() / (weight.sum() * 3)
+    return f'PSNR where opaque {10 * np.log10(255 ** 2 / error):.2f} alpha {psnr(decoded[..., 3], original[..., 3]):.2f}'
 
 
-def encode(job, encoder, images, work):
-    name, variant, pixels, kind, source_bytes = job
-    height, width = pixels.shape[:2]
-    stem = work / f'{name}.{variant}'
-    pixels.tofile(f'{stem}.raw')
-    script = pathlib.Path(__file__).with_name('encode_ktx2.mjs')
-    colour_space = 'linear' if kind == 'data' else 'srgb'
-    subprocess.run(['node', script, encoder, f'{stem}.raw', str(width), str(height), colour_space,
-                    str(RDO_LAMBDA.get(name, 0)), f'{stem}.ktx2', stem], check=True, capture_output=True)
+def encode(name, encoder, images, work):
+    prefix, kind = TEXTURES[name]
+    source = next(p for p in images.glob(prefix + '*') if p.suffix != '.ktx2')
+    cutout = kind == 'cutout'
+    pixels = np.array(Image.open(source).convert('RGBA'))
+    picture, stem = work / f'{name}.png', work / name
+    Image.fromarray(pixels if cutout else pixels[..., :3]).save(picture, compress_level=1)
+    subprocess.run([encoder, *COMMON, *RECIPES[name], '-file', picture, '-output_file', f'{stem}.ktx2'], check=True, capture_output=True, cwd=work)
     data = pathlib.Path(f'{stem}.ktx2').read_bytes()
     target = images / f'value.{hashlib.sha256(data).hexdigest()}.ktx2'
     target.write_bytes(data)
+    script = pathlib.Path(__file__).with_name('decode_ktx2.mjs')
+    info = json.loads(subprocess.run(['node', script, target, stem], check=True, capture_output=True, text=True).stdout)
+    height, width = pixels.shape[:2]
     bc7 = decode_bc7(pathlib.Path(f'{stem}.bc7').read_bytes(), width, height)
-    astc = np.frombuffer(pathlib.Path(f'{stem}.astc').read_bytes(), np.uint8).reshape(height, width, 4)
-    return (f'{name} {variant} {target.name} {width}x{height} {len(data)} bytes (image {source_bytes}) '
-            f'BC7 {quality(bc7, pixels, name)} | ASTC {quality(astc, pixels, name)}')
+    astc = np.frombuffer(pathlib.Path(f'{stem}.rgba').read_bytes(), np.uint8).reshape(height, width, 4)
+    print(f'{name} {target.name} {width}x{height} {len(data)} bytes (image {source.stat().st_size}) '
+          f'BC7 {quality(bc7, pixels, cutout)} | ASTC {quality(astc, pixels, cutout)} | transcode ms {info["milliseconds"]}', flush=True)
 
 
-def jobs(images):
-    for name, (prefix, kind) in TEXTURES.items():
-        if kind == 'basis' or name in LARGER_THAN_WORTH:
-            continue
-        source = next(p for p in images.glob(prefix + '*') if p.suffix != '.ktx2')
-        pixels = np.array(Image.open(source).convert('RGBA'))
-        if name in UNSAMPLED_CHANNEL:
-            pixels[..., UNSAMPLED_CHANNEL[name]] = 0
-        yield name, 'full', pixels, kind, source.stat().st_size
-        yield name, 'small', np.array(Image.fromarray(halve(pixels, kind)).convert('RGBA')), kind, source.stat().st_size
-
-
-def main(images, encoder):
-    images, encoder = pathlib.Path(images), pathlib.Path(encoder)
-    fetch_encoder(encoder)
-    with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(12) as pool:
-        for line in pool.map(lambda job: encode(job, encoder, images, pathlib.Path(work)), jobs(images)):
-            print(line, flush=True)
+def main(images, cache, names):
+    os.nice(10)
+    images, cache = pathlib.Path(images).resolve(), pathlib.Path(cache).resolve()
+    encoder = build_encoder(cache)
+    with tempfile.TemporaryDirectory() as work:
+        for name in names or RECIPES:
+            encode(name, encoder, images, pathlib.Path(work))
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3:])

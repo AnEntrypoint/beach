@@ -29,6 +29,7 @@ The resolution drops by itself, down to 60%, when frames arrive late, and the pi
 | `?quality=low` | coarser water, foam and plants, simulation at 30 Hz |
 | `?quality=fast` | the lighter phone renderer |
 | `?grid=small` | a smaller simulated water window, with thinner foam (low quality only) |
+| `?assets=generated` | make textures and plants on your device instead of downloading them (sand and sky look simpler) |
 | `?fps=30` | cap the frame rate to save power |
 | `?stats` | frame rate, resolution and GPU time per pass |
 | `?bench=1` | replay a fixed camera route (1 sea, 2 sand, 5 underwater) at full resolution |

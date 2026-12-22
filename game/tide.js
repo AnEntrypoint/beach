@@ -1,6 +1,45 @@
 import './swash.js'
 import './ripples.js'
 export const variants={
+compactJetGW:{tiers:[1,2],shader:`
+var<storage,read_write> jetWater:array<vec2u>;
+fn jwGetGW(i:u32)->vec4f{let a=jetWater[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+fn jwPutGW(i:u32,v:vec4f){jetWater[i]=vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
+`},
+compactPressureGW:{tiers:[1,2],shader:`
+var<storage,read_write> flux3B:array<vec2u>;
+fn fxGetGW(i:u32)->vec4f{let a=flux3B[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+fn fxPutGW(i:u32,v:vec4f){flux3B[i]=vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
+`},
+compactSheetGW:{tiers:[1,2],shader:`
+var<storage,read_write> sheetFluxGW:array<vec2u>;
+fn shGetGW(i:u32)->vec4f{let a=sheetFluxGW[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+fn shPutGW(i:u32,v:vec4f){sheetFluxGW[i]=vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
+`},
+compactCentroidGW:{tiers:[1,2],shader:`
+var<storage,read_write> centroidNowB:array<u32>;
+var<storage,read_write> centroidPastB:array<u32>;
+fn tripleGW(v:vec3f)->u32{let q=vec3u(round(clamp(v/.46,vec3f(-1.),vec3f(1.))*511.)+512.);return q.x|(q.y<<10u)|(q.z<<20u);}
+fn untripleGW(c:u32)->vec3f{return (vec3f(vec3u(c&1023u,(c>>10u)&1023u,c>>20u))-512.)*(.46/511.);}
+fn cnGetGW(i:u32)->vec3f{return untripleGW(centroidNowB[i]);}
+fn cnPutGW(i:u32,v:vec3f){centroidNowB[i]=tripleGW(v);}
+fn offGetGW(i:u32)->vec3f{return untripleGW(centroidPastB[i]);}
+fn offPutGW(i:u32,v:vec3f){centroidPastB[i]=tripleGW(v);}
+fn packLayerGW(a:f32)->u32{let high=floor(a/1024.);let q=vec2u(round(vec2f(high,a-high*1024.)*(255./1023.)));return (q.x<<8u)|q.y;}
+fn unpackLayerGW(c:u32)->f32{let q=round(vec2f(f32((c>>8u)&255u),f32(c&255u))*(1023./255.));return q.x*1024.+q.y;}
+fn ptGetGW(i:u32)->vec4f{let a=centroidPastB[2u*i];let b=centroidPastB[2u*i+1u];return vec4f(unpackLayerGW(a&65535u),unpackLayerGW(a>>16u),unpackLayerGW(b&65535u),unpackLayerGW(b>>16u));}
+fn ptPutGW(i:u32,v:vec4f){centroidPastB[2u*i]=packLayerGW(v.x)|(packLayerGW(v.y)<<16u);centroidPastB[2u*i+1u]=packLayerGW(v.z)|(packLayerGW(v.w)<<16u);}
+`},
+compactPushGW:{tiers:[1,2],shader:`
+var<storage,read> filmPush:array<vec2u>;
+fn fpGW(i:u32)->vec4f{let a=filmPush[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+fn fpStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=stepPush(vec4f(0.),i,dt);return vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
+`},
+compactMixGW:{tiers:[1,2],shader:`
+var<storage,read> breakerMix:array<vec2u>;
+fn bmGW(i:u32)->vec4f{let a=breakerMix[i];return vec4f(unpack2x16float(a.x),unpack2x16float(a.y));}
+fn bmStepGW(old:vec2u,i:u32,dt:f32)->vec2u{let v=crashB(vec4f(0.),i,dt);return vec2u(pack2x16float(v.xy),pack2x16float(v.zw));}
+`},
 shareLiveGW:{needs:'subgroups',shader:'fn shareLiveGW(bit:u32){let merged=subgroupOr(bit);if subgroupElect()&&merged!=0u{atomicOr(&carryLiveGW,merged);}}'},
 shareChangeGW:{needs:'subgroups',shader:'fn shareChangeGW(slot:u32,bit:u32){let merged=subgroupOr(vec2u(select(0u,bit,slot==0u),select(0u,bit,slot==1u)));if subgroupElect(){if merged.x!=0u{atomicOr(&firstChangeGW[0],merged.x);}if merged.y!=0u{atomicOr(&firstChangeGW[1],merged.y);}}}'}}
 export const shader=`
@@ -58,8 +97,10 @@ fn lastIndexGW(i:u32,shift:vec2i)->u32{
  let xy=vec2i(i32(i%384u),i32(i/384u))+shift;
  if any(xy<vec2i(0))||any(xy>=vec2i(384)){return 147456u;}
  return u32(xy.x+384*xy.y);}
-fn currentTrailGW(j:vec2i,shift:vec2i)->f32{let k=lastIndexGW(idx(j),shift);if k>=147456u{return 0.;}return current_previous[k].z;}
+fn currentTrailGW(j:vec2i,shift:vec2i)->f32{let k=lastIndexGW(idx(j),shift);if k>=147456u{return 0.;}return curGW(k).z;}
 var<storage,read> filmPush:array<vec4f>;
+fn fpGW(i:u32)->vec4f{return filmPush[i];}
+fn fpStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return stepPush(vec4f(0.),i,dt);}
 var<workgroup> carryPatchGW:array<vec4f,100>;
 var<workgroup> carryLiveGW:atomic<u32>;
 fn shareLiveGW(bit:u32){if bit!=0u{atomicOr(&carryLiveGW,bit);}}
@@ -80,13 +121,13 @@ fn shareLiveGW(bit:u32){if bit!=0u{atomicOr(&carryLiveGW,bit);}}
  var keepB=1.;var held=-1.;if f.y>.00005{if rested{held=keepGW[sandSlotGW(i)];}if held<0.{held=sampleKeepGW(i,local.x+local.y*10+11,shift,sparseGW);}keepB=held;}
  if !rested&&tierGW()>0u{keepGW[sandSlotGW(i)]=held;}
  alignedfizz[294912u+i]=vec4f(keepB,0.,0.,shore[source].y);}
-fn breakerOldGW(i:u32)->f32{let k=lastIndexGW(i,vec2i(round((gridB()-shore[147458u].xy)*12.)));if k>=147456u{return 0.;}return breakerMix[k].x;}
-fn breakerTapGW(j:vec2i,delta:vec2i)->f32{let k=lastIndexGW(idx(j),delta);if k>=147456u{return 0.;}return breakerMix_previous[k].x;}
+fn breakerOldGW(i:u32)->f32{let k=lastIndexGW(i,vec2i(round((gridB()-shore[147458u].xy)*12.)));if k>=147456u{return 0.;}return bmGW(k).x;}
+fn breakerTapGW(j:vec2i,delta:vec2i)->f32{let k=lastIndexGW(idx(j),delta);if k>=147456u{return 0.;}return bmGW(k).x;}
 
 fn previousLiquidGW(j:vec3i,shift:vec2i)->vec4f{
  let xy=j.xy+shift;
  if any(xy<vec2i(0))||any(xy>=vec2i(192,108)){return vec4f(0.);}
- return jetWater[jetCell(vec3i(xy,j.z))];}
+ return jwGetGW(jetCell(vec3i(xy,j.z)));}
 fn jetShiftGW()->vec2i{return vec2i(round((gridB()-alignedshore[147457u].xy)*6.));}
 fn priorJetGW(i:u32,shift:vec2i)->vec4f{
 if all(shift==vec2i(0)){return jetReturn[i];}
@@ -207,6 +248,8 @@ fn earlierGW(i:u32)->vec4f{let delta=vec2i(round((gridB()-shore[147458u].xy)*12.
 fn newAirGW(i:u32){let v=aerate(vec4f(0.),i,controls[7].z);alignedfizz[u32(controls[10].w)+sandSlotGW(i)]=v;}
 
 var<storage,read_write> jetWater:array<vec4f>;
+fn jwGetGW(i:u32)->vec4f{return jetWater[i];}
+fn jwPutGW(i:u32,v:vec4f){jetWater[i]=v;}
 
 var<storage,read> jetReturn:array<vec4f>;
 fn jetColumn(j:vec2i)->i32{return (j.y/2-18)*192+j.x/2;}
@@ -228,7 +271,7 @@ fn alignSkinGW(old:vec4f,i:u32,dt:f32)->vec4f{
  return skinFlowGW[headIdB(u)];}
 fn evolveSkinGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  let c=vec2i(i32(i%192u),i32(i/192u));let j=jetBase(i);let tick=min(.0372,dt);
- let depth=shore[idx(j)].y;let v=current[idx(j)].xy;
+ let depth=shore[idx(j)].y;let v=curGW(idx(j)).xy;
  if depth<.09||controls[3].w>0.{return vec4f(v,0.,depth);}
  let x=vec2i(1,0);let y=x.yx;
  let prior=alignSkinGW(old,i,dt);
@@ -238,15 +281,15 @@ fn evolveSkinGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,c
  let left=jetTop(headIdB(c-2*x));let right=jetTop(headIdB(c+2*x));
  let up=jetTop(headIdB(c-2*y));let down=jetTop(headIdB(c+2*y));
  let grad=1.5*vec2f(left-right,up-down);
- let dx=current[idx(j-4*x)].x-current[idx(j+4*x)].x;
- let dz=current[idx(j-4*y)].y-current[idx(j+4*y)].y;
+ let dx=curGW(idx(j-4*x)).x-curGW(idx(j+4*x)).x;
+ let dz=curGW(idx(j-4*y)).y-curGW(idx(j+4*y)).y;
  let converge=1.5*(dx+dz);let head=headWet[i];
  let energy=19.62*max(.0,head.z);
  let available=sqrt(energy);let kinematic=clamp(depth*converge,-available,available);
 
  let front=head.xy;let dxB=vec2i(round(front*8.));
  let upstream=idx(j-dxB);let downstream=idx(j+dxB);
- let upstreamV=current[upstream].xy;let downstreamV=current[downstream].xy;
+ let upstreamV=curGW(upstream).xy;let downstreamV=curGW(downstream).xy;
  let jump=max(.0,dot(upstreamV-downstreamV,front));
  let upstreamDepth=shore[upstream].y;
  let change=max(0.,waterCell(j-dxB)-waterCell(j+dxB));
@@ -288,10 +331,10 @@ fn feedB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls
  let wet=shore[idx(j)].y;
  if wet<.12||p.w<crestFloorGW()||margin<1{return vec4f(0.);}
  let dx=vec2i(4,0);let dz=dx.yx;
- let acrossL=current[idx(j-dx)].xy;let acrossR=current[idx(j+dx)].xy;
- let up=current[idx(j-dz)].xy;let down=current[idx(j+dz)].xy;
+ let acrossL=curGW(idx(j-dx)).xy;let acrossR=curGW(idx(j+dx)).xy;
+ let up=curGW(idx(j-dz)).xy;let down=curGW(idx(j+dz)).xy;
  let upstream=waterCell(j-dz);let downstream=waterCell(j+dz);
- let v=.5*current[idx(j)].xy+.125*(acrossL+acrossR+up+down);
+ let v=.5*curGW(idx(j)).xy+.125*(acrossL+acrossR+up+down);
  let divergence=1.5*(acrossR.x-acrossL.x+down.y-up.y);
  let w=max(0.,-wet*divergence);
  let skin=skinFlowGW[i];
@@ -323,6 +366,8 @@ fn shareHeadB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  return vec4f(a.x,a.yzw+give)+exchange;}
 
 var<storage,read_write> flux3B:array<vec4f>;
+fn fxGetGW(i:u32)->vec4f{return flux3B[i];}
+fn fxPutGW(i:u32,v:vec4f){flux3B[i]=v;}
 fn squeeze3B(x:f32)->f32{
  let fill=clamp(x/.16,0.,1.5);
  return 9.81*.16*fill*fill+.95*max(0.,fill-1.);}
@@ -332,10 +377,10 @@ fn skinExchangeGW(a:vec4f,col:u32,k:i32,dt:f32)->vec2f{
  let blend=(1.-smoothstep(.06,.41,dh))*smoothstep(-.16,-.045,dh);
  let j=jetBase(col);let ex=vec2i(3,0);let ez=ex.yx;
  if blend<=0.{return vec2f(0.);}
- let v=current[idx(j)].xy;let u=a.yz/max(.000001,a.x);
+ let v=curGW(idx(j)).xy;let u=a.yz/max(.000001,a.x);
  let slope=2.*vec2f(waterCell(j-ex)-waterCell(j+ex),waterCell(j-ez)-waterCell(j+ez));
  let tick=min(.0372,dt);
- let compression=max(0.,current[idx(j-ez)].y-current[idx(j+ez)].y);
+ let compression=max(0.,curGW(idx(j-ez)).y-curGW(idx(j+ez)).y);
  let dynamic=shore[idx(j)].y*compression*2.;
  let pressure=9.81*clamp(slope,vec2f(-1.8),vec2f(1.8));
  let headImpulse=pressure*tick*(1.+min(1.25,dynamic*dynamic/max(.34,9.81*shore[idx(j)].y)));
@@ -350,15 +395,15 @@ fn pressureColumnsGW(col:u32){let xy=vec2i(i32(col%192u),i32(col/192u))+jetShift
  liveColsGW[124416u+col]=live|268435456u;
  if (idle|live)==0u{return;}
  let first=firstTrailingBit(live);let end=32u-countLeadingZeros(live);
- if end>=first+4u&&end-first==countOneBits(live){for(var z=first;z<end;z++){let i=col+20736u*z;flux3B[i]=liquidPressureB(vec4f(0.),i,controls[7].z);}}else{ while live!=0u{let i=col+20736u*firstTrailingBit(live);live&=live-1u;flux3B[i]=liquidPressureB(vec4f(0.),i,controls[7].z);}}
- while idle!=0u{let i=col+20736u*firstTrailingBit(idle);idle&=idle-1u;flux3B[i]=vec4f(0.);}}
+ if end>=first+4u&&end-first==countOneBits(live){for(var z=first;z<end;z++){let i=col+20736u*z;fxPutGW(i,liquidPressureB(vec4f(0.),i,controls[7].z));}}else{ while live!=0u{let i=col+20736u*firstTrailingBit(live);live&=live-1u;fxPutGW(i,liquidPressureB(vec4f(0.),i,controls[7].z));}}
+ while idle!=0u{let i=col+20736u*firstTrailingBit(idle);idle&=idle-1u;fxPutGW(i,vec4f(0.));}}
 fn flowColumnsGW(col:u32){let xy=vec2i(i32(col%192u),i32(col/192u))+jetShiftGW();
  var mask=0u;if xy.y>=0&&xy.y<108{mask=liveColsGW[(41472u+u32(clamp(xy.x,0,191)+192*xy.y))*2u];}
  var live=mask&268435455u;
 
  var occupied=0u;
  let first=firstTrailingBit(live);let end=32u-countLeadingZeros(live);
- if end>=first+4u&&end-first==countOneBits(live){for(var z=first;z<end;z++){let i=col+20736u*z;let result=shareLayerGW(vec4f(0.),i,controls[7].z);sheetFluxGW[i]=result;if result.x>0.{occupied|=1u<<(i/20736u);}}}else{ while live!=0u{let i=col+20736u*firstTrailingBit(live);live&=live-1u;let result=shareLayerGW(vec4f(0.),i,controls[7].z);sheetFluxGW[i]=result;if result.x>0.{occupied|=1u<<(i/20736u);}}}
+ if end>=first+4u&&end-first==countOneBits(live){for(var z=first;z<end;z++){let i=col+20736u*z;let result=shareLayerGW(vec4f(0.),i,controls[7].z);shPutGW(i,result);if result.x>0.{occupied|=1u<<(i/20736u);}}}else{ while live!=0u{let i=col+20736u*firstTrailingBit(live);live&=live-1u;let result=shareLayerGW(vec4f(0.),i,controls[7].z);shPutGW(i,result);if result.x>0.{occupied|=1u<<(i/20736u);}}}
  liveColsGW[(20736u+col)*2u+1u]=occupied;}
 fn liquidPressureB(old:vec4f,i:u32,dt:f32)->vec4f{
  let c=vec3i(i32(i%192u),i32(i%20736u/192u),i32(i/20736u));let shift=jetShiftGW();
@@ -381,24 +426,32 @@ fn liquidPressureB(old:vec4f,i:u32,dt:f32)->vec4f{
  return vec4f(a.x,a.yzw+push-vec3f(contact,0.));}
 
 var<storage,read_write> sheetFluxGW:array<vec4f>;
+fn shGetGW(i:u32)->vec4f{return sheetFluxGW[i];}
+fn shPutGW(i:u32,v:vec4f){sheetFluxGW[i]=v;}
 fn shareLayerGW(old:vec4f,i:u32,dt:f32)->vec4f{
  let oldCol=vec2i(i32(i%192u),i32(i%20736u/192u))+jetShiftGW();
  if oldCol.y<0||oldCol.y>=108{return vec4f(0.);}
- let a=flux3B[i];let x=i%192u;var total=a;
+ let a=fxGetGW(i);let x=i%192u;var total=a;
  if a.x==0.&&controls[6].y==0.{return a;}
  let rate=controls[6].y*(1.-exp(-min(.0372,dt)*15.));
  for(var d=-3;d<=3;d++){
   if d==0||i32(x)+d<0||i32(x)+d>=192{continue;}
-  let b=flux3B[u32(i32(i)+d)];
+  let b=fxGetGW(u32(i32(i)+d));
   let kernel=(4.-abs(f32(d)))/16.;
   total+=rate*kernel*(b-a);}
  if total.x>0.{
- let xy=oldCol;var center=vec4f(0.);
- if all(xy>=vec2i(0))&&all(xy<vec2i(192,108))&&controls[3].w<=0.{center=centroidNowB[jetCell(vec3i(xy,i32(i32(i/20736u))))];}
- centroidPastB[i]=center;}
+ let xy=oldCol;var center=vec3f(0.);
+ if all(xy>=vec2i(0))&&all(xy<vec2i(192,108))&&controls[3].w<=0.{center=cnGetGW(jetCell(vec3i(xy,i32(i32(i/20736u)))));}
+ offPutGW(i,center);}
  return total;}
 var<storage,read_write> centroidPastB:array<vec4f>;
-var<storage,read_write> centroidNowB:array<vec4f>;
+var<storage,read_write> centroidNowB:array<array<f32,3>>;
+fn cnGetGW(i:u32)->vec3f{let a=centroidNowB[i];return vec3f(a[0],a[1],a[2]);}
+fn cnPutGW(i:u32,v:vec3f){centroidNowB[i]=array<f32,3>(v.x,v.y,v.z);}
+fn offGetGW(i:u32)->vec3f{let w=3u*i;return vec3f(centroidPastB[w/4u][w%4u],centroidPastB[(w+1u)/4u][(w+1u)%4u],centroidPastB[(w+2u)/4u][(w+2u)%4u]);}
+fn offPutGW(i:u32,v:vec3f){let w=3u*i;centroidPastB[w/4u][w%4u]=v.x;centroidPastB[(w+1u)/4u][(w+1u)%4u]=v.y;centroidPastB[(w+2u)/4u][(w+2u)%4u]=v.z;}
+fn ptGetGW(i:u32)->vec4f{return centroidPastB[i];}
+fn ptPutGW(i:u32,v:vec4f){centroidPastB[i]=v;}
 
 fn wetIndexGW(old:vec4f,col:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
 
@@ -432,15 +485,15 @@ let scan=reachIndexGWValue(vec4f(0.),col,0.);var bits=layerBitsGW(scan);
 fn flyQueuedGW(job:vec4u){let col=job.x;var bits=job.y;var idle=job.z;
  if (idle|bits)==0u{return;}
  let first=firstTrailingBit(bits);let end=32u-countLeadingZeros(bits);
- if end>=first+4u&&end-first==countOneBits(bits){for(var z=first;z<end;z++){let i=col+20736u*z;jetWater[i]=flyB(job.w,i,controls[7].z);}}else{ while bits!=0u{let i=col+20736u*firstTrailingBit(bits);bits&=bits-1u;jetWater[i]=flyB(job.w,i,controls[7].z);}}
- while idle!=0u{let i=col+20736u*firstTrailingBit(idle);idle&=idle-1u;centroidNowB[i]=vec4f(0.);jetWater[i]=vec4f(0.);}}
+ if end>=first+4u&&end-first==countOneBits(bits){for(var z=first;z<end;z++){let i=col+20736u*z;jwPutGW(i,flyB(job.w,i,controls[7].z));}}else{ while bits!=0u{let i=col+20736u*firstTrailingBit(bits);bits&=bits-1u;jwPutGW(i,flyB(job.w,i,controls[7].z));}}
+ while idle!=0u{let i=col+20736u*firstTrailingBit(idle);idle&=idle-1u;cnPutGW(i,vec3f(0.));jwPutGW(i,vec4f(0.));}}
 fn flyB(reachMask:u32,i:u32,dt:f32)->vec4f{
  let col=i%20736u;let dst=vec3i(i32(col%192u),i32(col/192u),i32(i/20736u));let tick=min(.0372,dt);
  let scan=swell7[41472u+col];let level=scan.z;let launch=scan.w;
  let injection=swell7[20736u+col];let inc=max(0.,1.-abs(f32(dst.z)-launch));
  let sending=(reachMask&(1u<<u32(dst.z)))!=0u;
  if controls[3].w>0.||(!sending&&(inc<=0.||injection.x<=0.)){
- centroidNowB[i]=vec4f(0.);return vec4f(0.);}
+ cnPutGW(i,vec3f(0.));return vec4f(0.);}
  var moment=vec3f(0.);
  var q=vec4f(0.);
  if sending{
@@ -450,11 +503,11 @@ fn flyB(reachMask:u32,i:u32,dt:f32)->vec4f{
  let rangeGW=(31u<<u32(dst.z))>>2u;
  var sourceGW=rangeGW&layerBitsGW(swell7[41472u+src]);
  while sourceGW!=0u{let k=i32(firstTrailingBit(sourceGW));sourceGW&=sourceGW-1u;
- let a=sheetFluxGW[src+20736u*u32(k)];
+ let a=shGetGW(src+20736u*u32(k));
  var vel=a.yzw/a.x;
  vel.z-=9.81*tick;
 
- let offset=centroidPastB[src+20736u*u32(k)].xyz*vec3f(.045,.55,.63);
+ let offset=offGetGW(src+20736u*u32(k))*vec3f(.045,.55,.63);
  let start=vec3f(f32(xy.x),f32(xy.y),f32(k));
  let to=clamp(start+clamp(offset+vel*tick*vec3f(6.,6.,6.25),vec3f(-1.,-1.,-2.),vec3f(1.,2.,2.)),vec3f(0.),vec3f(191.,107.,27.));
 
@@ -471,29 +524,29 @@ fn flyB(reachMask:u32,i:u32,dt:f32)->vec4f{
  }
  q+=injection*inc;
  moment.z+=(launch-f32(dst.z))*injection.x*inc;
- if jetLevel(dst.z)+.08<=level||q.x<sprayFloorGW(){q.x=-q.x;centroidNowB[i]=vec4f(0.);}
- else{centroidNowB[i]=vec4f(clamp(moment/q.x,vec3f(-.46),vec3f(.46)),1.);}
+ if jetLevel(dst.z)+.08<=level||q.x<sprayFloorGW(){q.x=-q.x;cnPutGW(i,vec3f(0.));}
+ else{cnPutGW(i,clamp(moment/q.x,vec3f(-.46),vec3f(.46)));}
  return q;}
 
 var<storage,read_write> liveColsGW:array<u32>;
 fn indexLiquidGW(col:u32){var mask=0u;var landing=0u;
 
  var visitGW=liveColsGW[(41472u+col)*2u+1u]&268435455u;
- while visitGW!=0u{let k=firstTrailingBit(visitGW);visitGW&=visitGW-1u;let m=jetWater[col+k*20736u].x;if m>0.{mask|=1u<<k;}else if m<0.{landing|=1u<<k;}}
+ while visitGW!=0u{let k=firstTrailingBit(visitGW);visitGW&=visitGW-1u;let m=jwGetGW(col+k*20736u).x;if m>0.{mask|=1u<<k;}else if m<0.{landing|=1u<<k;}}
  liveColsGW[col*2u]=mask;liveColsGW[col*2u+1u]=landing;}
 fn smoothJetB(col:u32){let bits=liveColsGW[(col)*2u];var lateral=bits;
  for(var d=1u;d<=3u;d++){lateral|=liveColsGW[(min(20735u,col+d))*2u]|liveColsGW[(max(d,col)-d)*2u];}
  liveColsGW[(col+41472u)*2u]=lateral;
  var mask=bits|(bits<<1u)|(bits>>1u)|liveColsGW[(min(20735u,col+1u))*2u]|liveColsGW[(max(1u,col)-1u)*2u]|liveColsGW[(min(20735u,col+192u))*2u]|liveColsGW[(max(192u,col)-192u)*2u];
  mask&=268435455u;liveColsGW[(col+20736u)*2u]=mask;liveColsGW[(col+20736u)*2u+1u]=0u;
- var live=mask;while live!=0u{let k=firstTrailingBit(live);live&=live-1u;let i=col+k*20736u;flux3B[i]=smoothJetBValue(vec4f(0.),i,0.);}var empty=liveColsGW[124416u+col]&(~mask)&268435455u;liveColsGW[124416u+col]=mask|268435456u;while empty!=0u{let k=firstTrailingBit(empty);empty&=empty-1u;flux3B[col+k*20736u]=vec4f(0.);}}
+ var live=mask;while live!=0u{let k=firstTrailingBit(live);live&=live-1u;let i=col+k*20736u;fxPutGW(i,smoothJetBValue(vec4f(0.),i,0.));}var empty=liveColsGW[124416u+col]&(~mask)&268435455u;liveColsGW[124416u+col]=mask|268435456u;while empty!=0u{let k=firstTrailingBit(empty);empty&=empty-1u;fxPutGW(col+k*20736u,vec4f(0.));}}
 fn smoothJetBValue(unused:vec4f,i:u32,dt:f32)->vec4f{
  let j=vec3i(i32(i%192u),i32(i%20736u/192u),i32(i/20736u));
  if j.x<1||j.y<1||j.z<1||j.x>190||j.y>106||j.z>26{return vec4f(0.);}
- let a=jetWater[i];var q=select(vec4f(0.),a,a.x>0.)*.52;
+ let a=jwGetGW(i);var q=select(vec4f(0.),a,a.x>0.)*.52;
  for(var k=0;k<6;k++){
  let n=i32(i)+array<i32,6>(1,-1,192,-192,20736,-20736)[k];
- let p=jetWater[n];
+ let p=jwGetGW(u32(n));
  q+=select(vec4f(0.),p,p.x>0.)*select(.043,.154,k<2);}
  return q;}
 
@@ -503,13 +556,13 @@ fn stemB(col:u32){
  let top=jetTop(col);var path=1.;let activeMask=liveColsGW[(col+20736u)*2u];
  for(var g=0u;g<7u;g++){
   var layers=vec4f(0.);
-  if (activeMask>>(4u*g))==0u{centroidPastB[col+20736u*g]=layers;continue;}
+  if (activeMask>>(4u*g))==0u{ptPutGW(col+20736u*g,layers);continue;}
   for(var n=0u;n<4u;n++){
-   let k=g*4u+n;let cell=flux3B[col+k*20736u];
+   let k=g*4u+n;let cell=fxGetGW(col+k*20736u);
    let wet=smoothstep(.00042,.0072,cell.x);
    path=min(path,max(wet,1.-smoothstep(.025,.19,jetLevel(i32(k))-top)));
    layers[n]=round(wet*1023.)*1024.+round(min(path,wet)*1023.);}
-  centroidPastB[col+20736u*g]=layers;}}
+  ptPutGW(col+20736u*g,layers);}}
 fn joinPathsB(a:vec4f,b:vec4f,c:vec4f,d:vec4f,e:vec4f,below:vec4f,above:vec4f)->vec4f{
  let high=floor(a/1024.)*1024.;let strength=high/1024.;
  let sides=max(max(b%1024.,c%1024.),max(d%1024.,e%1024.));
@@ -524,9 +577,9 @@ var<workgroup> firstChangeGW:array<atomic<u32>,2>;
 fn shareChangeGW(slot:u32,bit:u32){if bit!=0u{atomicOr(&firstChangeGW[slot],bit);}}
 @compute @workgroup_size(64) fn linkAGW(@builtin(global_invocation_id) gid:vec3u){
  let i=gid.x;let slot=(i>>5u)&1u;
- let old=centroidPastB[i];var next=vec4f(0.);
+ let old=ptGetGW(i);var next=vec4f(0.);
  if (liveColsGW[(20736u+i%20736u)*2u]&(15u<<(4u*(i/20736u))))!=0u{next=linkFromFGW(i,old);}
- centroidPastB[pathOtherGW+i]=next;
+ ptPutGW(pathOtherGW+i,next);
  shareChangeGW(slot,select(0u,1u<<(i&31u),any(old!=next)));
  workgroupBarrier();
  if (i&63u)<2u{let j=i&1u;pathChangeGW[(i>>5u)+j]=atomicLoad(&firstChangeGW[j]);}}
@@ -545,26 +598,26 @@ fn linkBorderGW(w:u32,off:u32,self_:u32)->u32{
 fn linkFromFGW(i:u32,q:vec4f)->vec4f{
  let code=vec4u(q);if all((code>>vec4u(10u))==(code&vec4u(1023u))){return q;}
  let x=i%192u;let z=(i/192u)%108u;
- return joinPathsB(q,centroidPastB[i-min(1u,x)],centroidPastB[i+min(1u,191u-x)],centroidPastB[i-min(1u,z)*192u],centroidPastB[i+min(1u,107u-z)*192u],select(0.*q,centroidPastB[max(i,20736u)-20736u],i>=20736u),select(0.*q,centroidPastB[min(i+20736u,145151u)],i<124416u));}
+ return joinPathsB(q,ptGetGW(i-min(1u,x)),ptGetGW(i+min(1u,191u-x)),ptGetGW(i-min(1u,z)*192u),ptGetGW(i+min(1u,107u-z)*192u),select(0.*q,ptGetGW(max(i,20736u)-20736u),i>=20736u),select(0.*q,ptGetGW(min(i+20736u,145151u)),i<124416u));}
 fn linkWordFGW(w:u32)->u32{
  let prev=pathChangeGW[w+4536u];var visit=linkBorderGW(w,4536u,prev);var changed=0u;
  while visit!=0u{
   let lane=firstTrailingBit(visit);let bit=1u<<lane;visit&=visit-1u;
-  let i=32u*w+lane;let old=centroidPastB[i];let next=linkFromFGW(i,old);
+  let i=32u*w+lane;let old=ptGetGW(i);let next=linkFromFGW(i,old);
   if any(old!=next){changed|=bit;}
-  if ((prev|changed)&bit)!=0u{centroidPastB[pathOtherGW+i]=next;}}
+  if ((prev|changed)&bit)!=0u{ptPutGW(pathOtherGW+i,next);}}
  return changed;}
 fn linkFromGGW(i:u32,q:vec4f)->vec4f{
  let code=vec4u(q);if all((code>>vec4u(10u))==(code&vec4u(1023u))){return q;}
  let x=i%192u;let z=(i/192u)%108u;
- return joinPathsB(q,centroidPastB[pathOtherGW+i-min(1u,x)],centroidPastB[pathOtherGW+i+min(1u,191u-x)],centroidPastB[pathOtherGW+i-min(1u,z)*192u],centroidPastB[pathOtherGW+i+min(1u,107u-z)*192u],select(0.*q,centroidPastB[pathOtherGW+max(i,20736u)-20736u],i>=20736u),select(0.*q,centroidPastB[pathOtherGW+min(i+20736u,145151u)],i<124416u));}
+ return joinPathsB(q,ptGetGW(pathOtherGW+i-min(1u,x)),ptGetGW(pathOtherGW+i+min(1u,191u-x)),ptGetGW(pathOtherGW+i-min(1u,z)*192u),ptGetGW(pathOtherGW+i+min(1u,107u-z)*192u),select(0.*q,ptGetGW(pathOtherGW+max(i,20736u)-20736u),i>=20736u),select(0.*q,ptGetGW(pathOtherGW+min(i+20736u,145151u)),i<124416u));}
 fn linkWordGGW(w:u32)->u32{
  let prev=pathChangeGW[w+0u];var visit=linkBorderGW(w,0u,prev);var changed=0u;
  while visit!=0u{
   let lane=firstTrailingBit(visit);let bit=1u<<lane;visit&=visit-1u;
-  let i=32u*w+lane;let old=centroidPastB[pathOtherGW+i];let next=linkFromGGW(i,old);
+  let i=32u*w+lane;let old=ptGetGW(pathOtherGW+i);let next=linkFromGGW(i,old);
   if any(old!=next){changed|=bit;}
-  if ((prev|changed)&bit)!=0u{centroidPastB[i]=next;}}
+  if ((prev|changed)&bit)!=0u{ptPutGW(i,next);}}
  return changed;}
 fn linkBGW(w:u32){pathChangeGW[4536u+w]=linkWordGGW(w);}
 fn linkCGW(w:u32){pathChangeGW[w]=linkWordFGW(w);}
@@ -573,12 +626,12 @@ fn linkEGW(w:u32){pathChangeGW[w]=linkWordFGW(w);}
 fn linkFGW(w:u32){pathChangeGW[4536u+w]=linkWordGGW(w);}
 fn linkGGW(w:u32){_ = linkWordFGW(w);}
 fn oceanFieldBValue(old:vec4f,i:u32,dt:f32)->vec4f{
- let parcel=flux3B[i];if parcel.x<=0.{return vec4f(0.);}
+ let parcel=fxGetGW(i);if parcel.x<=0.{return vec4f(0.);}
  let k=i/20736u;let col=i%20736u;
- let reach=(centroidPastB[pathOtherGW+col+20736u*(k/4u)][k%4u]%1024.)/1023.;
+ let reach=(ptGetGW(pathOtherGW+col+20736u*(k/4u))[k%4u]%1024.)/1023.;
  return parcel*smoothstep(.06,.76,reach);}
 
-fn joinB(i:u32){if i<20736u{sheetFluxGW[i]=joinBValue(vec4f(0.),i,0.);}}
+fn joinB(i:u32){if i<20736u{shPutGW(i,joinBValue(vec4f(0.),i,0.));}}
 fn joinBValue(old:vec4f,i:u32,dt:f32)->vec4f{
 
  if (liveColsGW[(i+20736u)*2u]|liveColsGW[(i)*2u+1u])==0u{swell7[41472u+i]=vec4f(0.);return vec4f(0.,-2.,0.,0.);}
@@ -586,7 +639,7 @@ fn joinBValue(old:vec4f,i:u32,dt:f32)->vec4f{
  var connected=0.;var landed=vec4f(0.);
  var visit=liveColsGW[(i+20736u)*2u]|liveColsGW[(i)*2u+1u];
  while visit!=0u{let k=i32(firstTrailingBit(visit));visit&=visit-1u;
-  let drop=jetWater[i+20736u*u32(k)];if drop.x<0.{landed+=vec4f(-drop.x,drop.yzw);}
+  let drop=jwGetGW(i+20736u*u32(k));if drop.x<0.{landed+=vec4f(-drop.x,drop.yzw);}
 
   if (liveColsGW[(i+20736u)*2u]&(1u<<u32(k)))==0u{continue;}
   let parcel=oceanFieldBValue(vec4f(0.),i+20736u*u32(k),0.);let m=parcel.x;if m<=.0002{continue;}
@@ -617,10 +670,12 @@ fn landB(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,contr
  return vec4f(landed.x-lift.x,landed.yz-lift.yz+contact,landed.w);}
 
 var<storage,read> breakerMix:array<vec4f>;
+fn bmGW(i:u32)->vec4f{return breakerMix[i];}
+fn bmStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return crashB(vec4f(0.),i,dt);}
 fn crashB(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  let depthC=shore[i].y;
  if controls[3].w>0.||depthC<.002{return vec4f(0.);}
- let j=vec2i(i32(i%N),i32(i/N));let p=(vec2f(j)+.5)/12.-16.+gridB();let v=current[i].xy;
+ let j=vec2i(i32(i%N),i32(i/N));let p=(vec2f(j)+.5)/12.-16.+gridB();let v=curGW(i).xy;
  let tick=min(dt,.0372);let u=vec2f(j)-v*tick*12.;let c=vec2i(floor(u));let f=fract(u);
  let delta=vec2i(round((gridB()-shore[147458u].xy)*12.));
  let drift=mix(mix(breakerTapGW(c,delta),breakerTapGW(c+vec2i(1,0),delta),f.x),mix(breakerTapGW(c+vec2i(0,1),delta),breakerTapGW(c+1,delta),f.x),f.y);
@@ -638,6 +693,8 @@ fn crashB(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  return vec4f(saturate(bore+tick*6.*impactC),kick+flowC,loss+impactC);}
 
 var<storage,read> current:array<vec4f>;
+fn curGW(i:u32)->vec4f{return current[i];}
+fn curStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return transport(vec4f(0.),i,dt);}
 fn waterCell(i:vec2i)->f32{let v=shore[idx(i)];return v.x+v.y;}
 fn transport(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
 let j=vec2i(i32(i%N),i32(i/N));let b=shore[i];if b.y<.001||controls[3].w>0.{return vec4f(0.);}
@@ -660,8 +717,6 @@ fn sandSlotGW(i:u32)->u32{return ringSlotGW(i,gridB());}
 fn ringSlotGW(i:u32,origin:vec2f)->u32{let j=vec2i(i32(i%384u),i32(i/384u))+vec2i(round(origin*12.));if all(j>=vec2i(0))&&all(j<vec2i(384)){return u32(j.x+384*j.y);}let m=j%384;let s=select(m,m+384,m<vec2i(0));return u32(s.x+s.y*384);}
 fn settleGW(i:u32){let slot=sandSlotGW(i);let prior=sediment[slot];let result=settle(prior,i,controls[7].z);if any(result!=prior){sediment[slot]=result;}}
 
-var<storage,read> strandState:array<vec4f>;
-
 var<storage,read_write> strandSmooth:array<vec4f>;
 
 fn settle(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
@@ -672,7 +727,7 @@ if b.y<.002{return vec4f(0.,loadB,0.,0.);}
 if b.y>=.92&&loadB==0.{return vec4f(0.);}
 let bedKey=lastIndexGW(i,vec2i(round((gridB()-shore[147458u].xy)*12.)));var cached=vec4f(0.);if bedKey<147456u{cached=unused;}var base=cached.z;
 
-let v=current[i];let speed=length(v.xy);let surge=v.z+.86*breakerOldGW(i);
+let v=curGW(i);let speed=length(v.xy);let surge=v.z+.86*breakerOldGW(i);
 if loadB==0.&&speed+.48*surge<=.36{return vec4f(0.,0.,base,cached.w);}
 if cached.w==0.{base=bed((vec2f(j)+.5)/12.-16.+gridB());}
 let loose=smoothstep(.008,.14,b.x-base);
@@ -737,7 +792,7 @@ fn evolveSW(a:vec4f,net:vec4f,z:f32,p:vec2f,dt:f32,timeB:f32)->vec4f{
  let momentum=q.yz*min(1./friction,limit/max(.001,speed));
  return vec4f(q.x,momentum,q.w);}
 fn jettisonB(i:u32)->bool{return i/N>=36u&&i/N<252u;}
-fn initialSW(i:u32,dt:f32)->vec4f{let v=priorBedGW(i);let oldId=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));var a=vec4f(v.y,0.,0.,0.);if oldId<147456u{a=vec4f(v.y,(current[oldId].xy+breakerMix[oldId].yz)*v.y,sediment[sandSlotGW(i)].x);}let p=(vec2f(f32(i%N),f32(i/N))+.5)/12.-16.+gridB();
+fn initialSW(i:u32,dt:f32)->vec4f{let v=priorBedGW(i);let oldId=lastIndexGW(i,vec2i(round((gridB()-alignedshore[147457u].xy)*12.)));var a=vec4f(v.y,0.,0.,0.);if oldId<147456u{a=vec4f(v.y,(curGW(oldId).xy+bmGW(oldId).yz)*v.y,sediment[sandSlotGW(i)].x);}let p=(vec2f(f32(i%N),f32(i/N))+.5)/12.-16.+gridB();
  if jettisonB(i){let col=jetColumn(vec2i(i32(i%N),i32(i/N)));let deltaCenterGW=priorJetGW(u32(col),jetShiftGW());var delta=deltaCenterGW;
 
  if delta.x>0.{for(var n=0;n<4;n++){
@@ -769,7 +824,7 @@ fn primeWaveGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,co
 var<storage,read_write> dryBlocksGW:array<u32>;
 fn indexShoreGW(i:u32){foamTilesGW(i);wetRippleGW(i);}
 fn foamTilesGW(i:u32){let base=vec2i(i32(i%48u),i32(i/48u))*8;var live=0u;
- for(var z=0;z<8;z++){for(var x=0;x<8;x++){let a=strandState[idx(base+vec2i(x,z))];if a.x>= -.5&&a.y>= -.5{live=1u;break;}}if live!=0u{break;}}
+ for(var z=0;z<8;z++){for(var x=0;x<8;x++){let a=drawnSeaGW[idx(base+vec2i(x,z))];if a.x>= -.5&&a.y>= -.5{live=1u;break;}}if live!=0u{break;}}
  dryBlocksGW[4608u+i]=live;}
 fn dryIndexGW(i:u32){let j=vec2i(i32(i%48u),i32(i/48u));let base=j*8;var dry=1u;
  for(var z=0;z<8;z++){for(var x=0;x<8;x++){
@@ -905,7 +960,7 @@ fn headTapGW(i:u32,shift:vec2i)->vec4f{
  if controls[3].w>0.||any(u<vec2i(0))||any(u>=vec2i(192,108)){return vec4f(0.);}
  return headWet[headIdB(u)];}
 fn liftHeadB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
- let c=vec2i(i32(i%192u),i32(i/192u));let j=jetBase(i);let v=current[idx(j)].xy;
+ let c=vec2i(i32(i%192u),i32(i/192u));let j=jetBase(i);let v=curGW(idx(j)).xy;
  let ex=vec2i(1,0);let ez=ex.yx;let tick=min(.0372,dt);
  let depth=shore[idx(j)].y;let surface=jetTop(i);
  let dx=jetTop(headIdB(c-2*ex))-jetTop(headIdB(c+2*ex));
@@ -923,8 +978,8 @@ fn liftHeadB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let ahead=vec2i(round(6.*normal));
  let trough=jetTop(headIdB(c+ahead));let upstream=jetTop(headIdB(c-ahead));
  let fall=max(0.,max(surface,upstream)-trough);
- let crest=dot(current[idx(j-ahead)].xy,normal);
- let squeeze=crest-dot(current[idx(j+ahead)].xy,normal);
+ let crest=dot(curGW(idx(j-ahead)).xy,normal);
+ let squeeze=crest-dot(curGW(idx(j+ahead)).xy,normal);
  let run=max(0.,dot(v,normal));
  let rise=max(.0,filtered.y+.19*max(0.,squeeze));
  let depthGate=smoothstep(.18,.68,depth)*(1.-smoothstep(2.2,3.2,depth));
@@ -960,16 +1015,16 @@ fn gatherBoilGW(i:u32){swell7[i]=carryBoilB(vec4f(0.),i,controls[7].z);}
 fn carryBoilB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  let j=vec2f(f32(i%N),f32(i/N));let tick=min(.0372,dt);
  let gas=foamNowGW(i);if controls[3].w>0.||(shore[i].y<=.065&&gas.y+gas.z<.00005){return vec4f(0.);}
- let v=mix(foamDrive[i].xy,foamDrive[i].zw,gas.z/max(.00001,gas.y+gas.z));
+ let v=mix(fdGW(i).xy,fdGW(i).zw,gas.z/max(.00001,gas.y+gas.z));
  let p=j+round((gridB()-shore[147458u].xy)*12.)-tick*12.*v;
  if controls[3].w>0.||any(p<vec2f(0.))||any(p>vec2f(383.)){return vec4f(0.);}
  let c=vec2i(floor(p));let a=fract(p);let e=vec2i(1,0);
  let prior=mix(mix(boilNow[idx(c)],boilNow[idx(c+e)],a.x),mix(boilNow[idx(c+e.yx)],boilNow[idx(c+1)],a.x),a.y);
- let pace=clamp(length(v)/1.4,0.,1.)*mix(floor((controls[7].y%256.)*.5)*.01,1.,smoothstep(.10,1.15,length(current[i].xy)))*(controls[7].y%2.)*.2;
+ let pace=clamp(length(v)/1.4,0.,1.)*mix(floor((controls[7].y%256.)*.5)*.01,1.,smoothstep(.10,1.15,length(curGW(i).xy)))*(controls[7].y%2.)*.2;
  let densityPaceGW=mix(controls[8].y,1.,smoothstep(.012,.023,gas.y+gas.z));
- let motionGateGW=smoothstep(.005,.045,length(current[i].xy));
+ let motionGateGW=smoothstep(.005,.045,length(curGW(i).xy));
  let phase=prior.w+tick*controls[8].z*motionGateGW*densityPaceGW*.03125*1.8*3.*pace*(1.+prior.y*max(0.,controls[6].x-1.));
- let packed=pack2x16float(vec2f(prior.z,foamDrive[i].y));
+ let packed=pack2x16float(vec2f(prior.z,fdGW(i).y));
  return vec4f(prior.xy,bitcast<f32>(packed),phase);}
 fn firstBoilB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  let tick=min(.0372,dt);let j=vec2i(i32(i%N),i32(i/N));let dz=vec2i(0,6);
@@ -996,7 +1051,7 @@ fn columnSumGW(i:u32){
  let j=vec2i(i32(i%384u),i32(i/384u));let s=shore[i];coastView[i]=s;
  let point=(vec2f(j)+.5)/12.-16.+gridB();
  let thickness=joinedB(point);
- drawnSeaGW[i]=vec4f(s.x+s.y+thickness,current[i].y,s.y,0.);}
+ drawnSeaGW[i]=vec4f(s.x+s.y+thickness,curGW(i).y,s.y,0.);}
 fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
  let j=vec2i(i32(i%32u),i32(i/32u));let origin=j*12;
  var top=-100.;var low=100.;
@@ -1008,7 +1063,7 @@ fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
  let base=j*6-vec2i(0,18);var plume=0.;var roof=-2.;
  if base.y>= -6&&base.y<=108{
   for(var z=-1;z<=6;z++){for(var x=-1;x<=6;x++){
-    let index=headIdB(base+vec2i(x,z));let sample=sheetFluxGW[index];
+    let index=headIdB(base+vec2i(x,z));let sample=shGetGW(index);
     plume=max(plume,sample.z);roof=max(roof,sample.y);}}}
 
  coastView[651370u+i]=vec4f(top+.003,low-.003,plume,roof);}
@@ -1067,7 +1122,7 @@ fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}i
  if depthL>=2.5||depthL<=.002{continue;}let s=vec2f(2*j+sub)+vec2f(.21,-1.09)*24.*depthL;
  let o=vec2i(floor(s));let f=fract(s);let dx=vec2i(1,0);
  let i0=rippleSlotB(o);let rx=select(1,-767,i0%768u==767u);let ry=select(768,-589056,i0>=589056u);let base=i32(i0);
- let value=mix(mix(optics[i0].zw,optics[base+rx].zw,f.x),mix(optics[base+ry].zw,optics[base+ry+rx].zw,f.x),f.y);
+ let value=mix(mix(opGetGW(i0).zw,opGetGW(u32(base+rx)).zw,f.x),mix(opGetGW(u32(base+ry)).zw,opGetGW(u32(base+ry+rx)).zw,f.x),f.y);
  lights[a]=mix(1.,value.x,value.y*smoothstep(.002,.04,depthL)*(1.-smoothstep(1.3,2.5,depthL)));}
  return lights;}
  if i>=319488u{let g=groveB(i32(i-319488u));return vec4f(g,bed(g.xy));}

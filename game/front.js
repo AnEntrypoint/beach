@@ -4,6 +4,7 @@ import './eye.js'
 import './tide.js'
 import './arrival.js'
 import {hearSurf} from './breakers.js'
+import {simPasses as grainSimPasses} from './grains.js'
 const hand=new Float32Array(48)
 
 let route=0
@@ -22,21 +23,19 @@ swell7:()=>147456*16,
 
 skinFlowGW:()=>20736*16,
 
-centroidNowB:()=>580608*16,
-flux3B:()=>580608*16,
+centroidNowB:(stride,{tier})=>tier?580608*4:580608*12,
+flux3B:(stride,{tier})=>tier?580608*8:580608*16,
 
-centroidPastB:()=>580608*16,
-sheetFluxGW:()=>580608*16,
+centroidPastB:(stride,{tier})=>tier?580608*4:435456*16,
+sheetFluxGW:(stride,{tier})=>tier?580608*8:580608*16,
 
 boilNow:()=>147456*16,
 
-foamDrive:()=>147456*16,
+foamDrive:(stride,{tier})=>tier?147456*8:147456*16,
 strandSmooth:()=>147456*16,
 
-strandState:()=>147456*16,
-
 headWet:()=>20736*16,
-filmPush:()=>147456*16,
+filmPush:(stride,{tier})=>tier?147456*8:147456*16,
 
 coastView:()=>(1564900+196608+2304)*16,
 
@@ -48,10 +47,10 @@ alignedshore:()=>147459*16,
 
 alignedfizz:()=>442368*16,
 
-handLiveGW:hand,controls:()=>12*16,capillary:()=>589824*16,
-optics:()=>589824*16,
-breakerMix:()=>147456*16,
-jetWater:()=>580608*16,
+handLiveGW:hand,controls:()=>12*16,capillary:(stride,{tier})=>tier?589824*8:589824*16,
+optics:(stride,{tier})=>tier?589824*8:589824*12,
+breakerMix:(stride,{tier})=>tier?147456*8:147456*16,
+jetWater:(stride,{tier})=>tier?580608*8:580608*16,
 
 jetReturn:()=>20736*16,
 sediment:()=>147456*16,
@@ -77,15 +76,15 @@ export const passes=[
 
 {sim:true,shader:'slotprepareShelf',count:24577},
 {sim:true,shader:'slothalfShelfB',count:24577},
-{sim:true,shader:'advanceShelf',target:'outerSurf'},
-{sim:true,shader:'scrollshore',target:'alignedshore'},
+{sim:true,shader:'advanceShelf',target:'outerSurf',inPlace:true},
+{sim:true,shader:'scrollshore',target:'alignedshore',inPlace:true},
 
-{sim:true,shader:'primeWaveGW',target:'swell7'},
+{sim:true,shader:'primeWaveGW',target:'swell7',inPlace:true},
 {sim:true,shader:'dryIndexGW',count:2304},
 {sim:true,shader:'expandDryGW',count:2304},
 {sim:true,shader:'waveTile0',count:147456},
 
-{sim:true,shader:'drawFaceGW',target:'drawnSeaGW'},
+{sim:true,shader:'drawFaceGW',target:'drawnSeaGW',inPlace:true},
 {sim:true,shader:'waveTile1',count:147456},
 {sim:true,shader:'waveTile2',count:147456},
 {sim:true,shader:'waveTile3',count:147456},
@@ -95,21 +94,21 @@ export const passes=[
 {sim:true,shader:'waveTile7',count:147456},
 
 {sim:true,shader:'scrollfizz',count:147456},
-{sim:true,shader:'tideStep',target:'shore'},
-{sim:true,shader:'transport',target:'current'},
-{sim:true,shader:'stepPush',target:'filmPush'},
-{sim:true,shader:'driveFoam',target:'foamDrive'},
+{sim:true,shader:'tideStep',target:'shore',inPlace:true},
+{sim:true,shader:'curStepGW',target:'current'},
+{sim:true,shader:'fpStepGW',target:'filmPush',count:147456},
+{sim:true,shader:'fdStepGW',target:'foamDrive',count:147456},
 {sim:true,shader:'newAirGW',count:147456},
-{sim:true,shader:'layStrand',target:'strandState'},
+{sim:true,shader:'layStrand',target:'drawnSeaGW',inPlace:true},
 {sim:true,shader:'indexShoreGW',count:2304},
 {sim:true,shader:'openStrand',count:147456},
 {sim:true,shader:'boundStrand',count:147456},
 {sim:true,shader:'settleGW',count:147456},
 {sim:true,shader:'sumTopGW',count:20736},
 {sim:true,shader:'slotliftHeadB',count:20736},
-{sim:true,shader:'spreadHeadB',target:'headWet'},
+{sim:true,shader:'spreadHeadB',target:'headWet',inPlace:true},
 {sim:true,shader:'slotevolveSkinGW',count:20736},
-{sim:true,shader:'coupleSkinGW',target:'skinFlowGW'},
+{sim:true,shader:'coupleSkinGW',target:'skinFlowGW',inPlace:true},
 {sim:true,shader:'slotfeedB',count:20736},
 {sim:true,shader:'slotshareHeadB',count:20736},
 {sim:true,shader:'slotskinReactionGW',count:20736},
@@ -130,14 +129,14 @@ export const passes=[
 {sim:true,shader:'linkGGW',count:4536},
 
 {sim:true,shader:'joinB',count:20736},
-{sim:true,shader:'landB',target:'jetReturn'},
-{sim:true,shader:'crashB',target:'breakerMix'},
+{sim:true,shader:'landB',target:'jetReturn',inPlace:true},
+{sim:true,shader:'bmStepGW',target:'breakerMix',count:147456},
 {sim:true,shader:'gatherBoilGW',count:147456},
-{sim:true,shader:'firstBoilB',target:'boilNow'},
+{sim:true,shader:'firstBoilB',target:'boilNow',inPlace:true},
 {sim:true,shader:'closeStrand',count:147456},
 {sim:true,shader:'rippleBatchGW',count:294912},
 
-{sim:true,shader:'wavelet',target:'capillary',every:[1,2,1]},
+{sim:true,shader:'capStepGW',target:'capillary',count:589824,every:[1,2,1]},
 
 {sim:true,shader:'resetOpticsGW',count:1,every:[1,2,2]},
 {sim:true,shader:'listOpticsGW',count:2304,every:[1,2,2]},
@@ -146,6 +145,7 @@ export const passes=[
 
 {sim:true,shader:'packCoast',count:295018},
 
+...grainSimPasses,
 {shader:'classifyWashGW',count:2304},
 {shader:'prepareViewGW',count:1},
 {shader:'boundSeaGW',count:1024},

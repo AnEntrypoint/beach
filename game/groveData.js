@@ -1,4 +1,5 @@
-import {unpackPlants} from '../runtime/basis.js'
+import {unpackPlants,packPlant,packPlantHeader,PLANT_PACK_WORDS,PLANT_PACK_HEADER_WORDS} from '../runtime/plants.js'
+import {readOptions} from '../runtime/options.js'
 import {wrack} from './wrack.js'
 
 import {palmTree} from './palmTree.js'
@@ -58,7 +59,9 @@ function* nursery(bins,first=0,end=27){
  return new Float32Array(rows)
 }
 
-export const shoreTrees=new Float32Array(2800000)
+const shoreTrees=new Float32Array(2800000)
+export const plantPack=new Uint32Array(PLANT_PACK_WORDS)
+const model='cdn/value.0f16a3f2cdae43d7033244b502c354f3568cc546ec29bfb9c0d7a78e6e432fb4.bin'
 
 let ready=false,loaded=false,queue=[],seen=[],pending=null,limits=[],nextFree=28,version=0
 function variantChanges(a,b,c,d){
@@ -67,9 +70,22 @@ function variantChanges(a,b,c,d){
 }
 variantChanges(palmTree,thicket,strandPlant,wrack)
 export const groveStatsGW={start:Date.now(),received:0,staged:0,bytes:0}
-function publishGrove(){if(ready&&loaded)gpu.writeBuffer(shoreTrees,0,nextFree*4)}
+function publishGrove(){
+ if(!ready||!loaded)return
+ for(let k=0;k<27;k++)packPlant(shoreTrees,plantPack,k)
+ packPlantHeader(shoreTrees,plantPack)
+ gpu.writeBuffer(plantPack,0,nextFree*2)
+}
+function publishPlant(k,start,rows){
+ packPlant(shoreTrees,plantPack,k)
+ packPlantHeader(shoreTrees,plantPack)
+ gpu.writeBuffer(plantPack,start*2,rows*2);gpu.writeBuffer(plantPack,0,PLANT_PACK_HEADER_WORDS)
+}
 on('gpu',()=>{ready=true;publishGrove()})
-files.bytes('cdn/value.04c1f592b03fcf3a7f9a3662aae70c810810c83c26ad81f2be9429ea5a342dd4.bin').then(async bytes=>{
+const {generated}=readOptions(location.search)
+const FRAME_BUDGET_MS=8
+if(generated){loaded=true;for(let k=0;k<27;k++)queue.push(k)}
+else files.bytes(model).then(async bytes=>{
  groveStatsGW.received=Date.now();groveStatsGW.bytes=bytes?.byteLength||0
  const words=await unpackPlants(bytes)
  if(words.length!==2224700||words[0]!==28||words[106]!==556175)throw Error('bad shore model')
@@ -106,10 +122,14 @@ function* rebuildPlant(k){
  }
  shoreTrees.set(packed,start*4);shoreTrees.set([start,end,start+rows,(start+rows-end)/2],k*4)
  shoreTrees[108]=++version
- gpu.writeBuffer(shoreTrees,start*4,rows*4);gpu.writeBuffer(shoreTrees,0,112)
+ publishPlant(k,start,rows)
 }
 on('frame',()=>{
  if(!ready||!loaded)return
- if(!pending&&queue.length)pending=rebuildPlant(queue.shift())
- if(pending&&pending.next().done){pending=null;if(!queue.length){editIndex=null;editPacked=null}}
+ const until=performance.now()+(generated?FRAME_BUDGET_MS:0)
+ do{
+  if(!pending&&queue.length)pending=rebuildPlant(queue.shift())
+  if(!pending)return
+  if(pending.next().done){pending=null;if(!queue.length){editIndex=null;editPacked=null}}
+ }while(performance.now()<until)
 })

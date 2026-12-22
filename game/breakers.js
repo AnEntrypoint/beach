@@ -11,10 +11,10 @@ fn observeWaterGW(i:u32){
  let base=vec2i(i32(i%16u),i32(i/16u))*24;var sum=vec4f(0.);var props=vec4f(0.);var bright=0.;
  for(var j=0;j<36;j++){
  let cell=base+vec2i(2+4*(j%6),2+4*(j/6));let n=idx(cell);
- let s=shore[n];if s.y<.002{continue;}let v=current[n];let gas=foamNowGW(n);
+ let s=shore[n];if s.y<.002{continue;}let v=curGW(n);let gas=foamNowGW(n);
  let speed=length(v.xy);let air=smoothstep(.00005,.018,gas.y+gas.z);
- let ax=vec2i(1,0);let du=current[idx(cell-ax)].xy-current[idx(cell+ax)].xy;
- let dv=current[idx(cell-ax.yx)].xy-current[idx(cell+ax.yx)].xy;
+ let ax=vec2i(1,0);let du=curGW(idx(cell-ax)).xy-curGW(idx(cell+ax)).xy;
+ let dv=curGW(idx(cell-ax.yx)).xy-curGW(idx(cell+ax.yx)).xy;
  let turbulence=min(2.,length(du)+length(dv));let squeeze=max(0.,du.x+dv.y);
  var slam=0.;if cell.y>=36&&cell.y<252{slam=saturate(-jetReturn[jetColumn(cell)].w*12.);}
  let fall=max(0.,waterCell(cell-4*ax.yx)-waterCell(cell+4*ax.yx));
@@ -52,7 +52,7 @@ fn observeWaterGW(i:u32){
  beachWaterGW[256u+i]=vec4f(rel,bright,observeGW[0].x);
  if i==0u{
  let cell=vec2i((controls[2].xy-gridB()+16.)*12.);let k=idx(cell);
- beachWaterGW[512]=vec4f(shore[k].yz,current[k].xy);
+ beachWaterGW[512]=vec4f(shore[k].yz,curGW(k).xy);
  beachWaterGW[513]=vec4f(controls[9].yx,1.55+max(0.,shore[k].x)-waterCell(cell),observeGW[0].x);}
 }`
 export const surfStats={reads:0,voices:0,steps:0,under:false,opening:0,level:0}

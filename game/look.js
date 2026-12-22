@@ -81,7 +81,7 @@ export const variants={lagoonMarchGW:{needs:'shader-f16',shader:`fn lagoonMarchG
  for(var k=0;k<steps;k++){gathered+=passed*(still+lit*beam);passed*=keep;beam*=fade;}
  return mat2x3f(vec3f(gathered),vec3f(passed));}`}}
 
-export const textures={coarseRayGW:{size:.125,scale:[0,1,1],format:"r16float"},pastSeaGW:{size:1,scale:[0,.707,.5],format:"rgba16float"},eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg",small:'cdn/value.ce933e46982b6f53f57bc3a1e78c889b07856b44a64287a7928e348ec9ad2035.webp',later:[66,52,74,255]},hitMapGW:{size:1,scale:[1,.707,.5],format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rg8unorm",later:[128,128,0,255]},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp",small:'cdn/value.9ce784d7cf1def7d71597fee23777af56402fdce1dc0a6f66a1f2340719725ae.webp',compressed:{source:'cdn/value.b8159ac83ecf74ac6e63b82f0f61c38f32bbc8ddf3b514aafd0ee6ec1ff7cefc.ktx2',small:'cdn/value.840e530b3b63bbe06b70c221bc77a04bbfe336d80be2d7903884c372649324d7.ktx2'},later:[147,89,38,255]}}
+export const textures={coarseRayGW:{size:.125,scale:[0,1,1],format:"r16float"},pastSeaGW:{size:1,scale:[0,.707,.5],format:"rgba16float"},eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg",small:'cdn/value.ce933e46982b6f53f57bc3a1e78c889b07856b44a64287a7928e348ec9ad2035.webp',compressed:{source:'cdn/value.f3da21274f2cf49847ed6045e53ae6deaa97463b51a7286ba77cde770bb80374.ktx2'},later:[66,52,74,255]},hitMapGW:{size:1,scale:[1,.707,.5],format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rg8unorm",later:[128,128,0,255]},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp",small:'cdn/value.9ce784d7cf1def7d71597fee23777af56402fdce1dc0a6f66a1f2340719725ae.webp',compressed:{source:'cdn/value.765bf32c7393bd53e2bfaa87329681f0793eee996f583dc394af744d5cf4919d.ktx2'},later:[147,89,38,255]}}
 export const shader=`
 
 fn coastBlendB(p:vec2f)->f32{let d=abs(p-gridB());return smoothstep(11.7,15.75,max(d.x,d.y));}
@@ -106,7 +106,7 @@ fn joinedB(p:vec2f)->f32{
  for(var k=0;k<3;k++){
  let row=u32(clamp(i32(j.y)+k-1,0,107))*192u;
  let mid=row+j.x;
- let h=vec3f(sheetFluxGW[max(mid,row+1u)-1u].x,sheetFluxGW[mid].x,sheetFluxGW[mid+1u].x);
+ let h=vec3f(shGetGW(max(mid,row+1u)-1u).x,shGetGW(mid).x,shGetGW(mid+1u).x);
  head+=dot(h,wx)*vec3f(ax.y,bx.y,cx.y)[k];}
 
  return head*smoothstep(0.,2.,min(min(uv.x,191.-uv.x),min(uv.y,107.-uv.y)));}
@@ -227,7 +227,7 @@ fn treesB(col:vec3f,e:vec3f,r:vec3f,l:f32,uv:vec2f)->vec3f{
  return c;}
 fn lensB(p:vec2f,amount:f32)->vec3f{
  let uv=(p-gridB()+16.)*24.-.5;let j=vec2i(floor(uv));let f=fract(uv);let base=i32(rippleSlotB(j));let dx=select(1,-767,base%768==767);let dz=select(768,-589056,base>=589056);
- let o=mix(mix(optics[base],optics[base+dx],f.x),mix(optics[base+dz],optics[base+dx+dz],f.x),f.y);
+ let o=mix(mix(opGetGW(u32(base)),opGetGW(u32(base+dx)),f.x),mix(opGetGW(u32(base+dz)),opGetGW(u32(base+dx+dz)),f.x),f.y);
  let energy=mix(1.,o.z,smoothstep(.8,1.,o.w));
  var resultLens=vec3f(o.xy,energy);
  if amount>.001{
@@ -238,7 +238,7 @@ fn lensB(p:vec2f,amount:f32)->vec3f{
 fn shortSea(p:vec2f,t:f32,depthR:f32,foot:f32,bend:vec2f)->vec2f{
  if (foot*58.>=2.25||depthR<=.003)&&(foot*9.7>=2.1||depthR<=.22){return vec2f(0.);}
  let gridR=(p-gridB()+16.)*12.-.5;let j=vec2i(floor(gridR));let f=fract(gridR);let x=vec2i(1,0);
- let flow=mix(mix(current[idx(j)].xy,current[idx(j+x)].xy,f.x),mix(current[idx(j+x.yx)].xy,current[idx(j+1)].xy,f.x),f.y);
+ let flow=mix(mix(curGW(idx(j)).xy,curGW(idx(j+x)).xy,f.x),mix(curGW(idx(j+x.yx)).xy,curGW(idx(j+1)).xy,f.x),f.y);
  let flowSpeedGW=length(flow);let deepR=smoothstep(.18,.62,depthR);
 
  let offshore=smoothstep(.22,.94,depthR);
@@ -489,7 +489,7 @@ fn sheetSampleB(point:vec2f)->SheetSampleB{
  var tol=.0014+.006*clamp(controls[5].z,0.,1.);var singleRadiusGW=.16*tol;
 
  if classGW.z==1.&&total>.00001{s.countGW=1;s.slots[0]=vec3f(classGW.xy,s.slots[0].z);s.slots[0].z=1.;total=1.;}
- if s.countGW>1{let axis=vec2i(1,0);let flow=current[idx(c)].xy;let delta=current[idx(c+axis)].xy-current[idx(c-axis)].xy;let crossFlow=current[idx(c+axis.yx)].xy-current[idx(c-axis.yx)].xy;
+ if s.countGW>1{let axis=vec2i(1,0);let flow=curGW(idx(c)).xy;let delta=curGW(idx(c+axis)).xy-curGW(idx(c-axis)).xy;let crossFlow=curGW(idx(c+axis.yx)).xy-curGW(idx(c-axis.yx)).xy;
  let coherence=1.-smoothstep(.0001,.026,dot(delta,delta)+dot(crossFlow,crossFlow));let settled=1.-smoothstep(.001,.04,dot(flow,flow));tol+=coherence*mix(.00085,.00165,settled);singleRadiusGW=.16*tol+coherence*mix(.00065,.0012,settled);}
  let boiling=boilAtB(p);
  let clockB=controls[1].x*1.8*controls[5].y+boiling.x;
@@ -528,7 +528,7 @@ fn jetColumnGW(v:vec3f)->vec4f{
  let u=(v.xz-gridB()+vec2f(16.,13.))*6.-.5;
  if any(u<vec2f(0.))||any(u>=vec2f(191.,107.)){return vec4f(0.,-2.,0.,0.);}
  let i=vec2u(u);let id=i.x+192u*i.y;let f=fract(u);
- let a=sheetFluxGW[id];let b=sheetFluxGW[id+1u];let c=sheetFluxGW[id+192u];let d=sheetFluxGW[id+193u];
+ let a=shGetGW(id);let b=shGetGW(id+1u);let c=shGetGW(id+192u);let d=shGetGW(id+193u);
  let blend=mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
  return blend;}
 
@@ -699,8 +699,8 @@ fn photo(p:Pixel)->vec4f{
  let submergedGW=recorded.w>.5;
  let foregroundGW=textureSampleLevel(groveView,nearestSampler,p.uv,0.);
  let vignetteGW=1.-.24*dot(p.uv-.5,p.uv-.5);let glareGW=vec3f(.095,.045,.012)*pow(max(0.,dot(r,sun)),18.);
- if foregroundGW.w>.01&&foregroundGW.w<min(select(160.,l,hit),179.){return vec4f((foregroundGW.rgb+glareGW)*vignetteGW,1.);}
- if !hit&&!submergedGW{return vec4f((skyB(r)+glareGW)*vignetteGW,1.);}
+ if foregroundGW.w>.01&&foregroundGW.w<min(select(160.,l,hit),179.){return vec4f((grainOverGW(foregroundGW.rgb,p.uv)+glareGW)*vignetteGW,1.);}
+ if !hit&&!submergedGW{return vec4f((grainOverGW(skyB(r),p.uv)+glareGW)*vignetteGW,1.);}
  var col=vec3f(0.);
  if !hit{col=skyB(r);}
 if hit{
@@ -1067,4 +1067,4 @@ if hit&&l>31.{let seaFade=mix(smoothstep(31.,81.,l),smoothstep(78.,284.,l),smoot
  let sunbeam=cloudB(r.xz*9.+r.y*4.+t*.4);
  var window=vec3f(0.);if r.y>.54{window=skyB(refract(r,vec3f(0.,-1.,0.),1.325))*smoothstep(.54,.99,r.y);}
  col=mix(underwater*(.87+.47*sunbeam),col*.74+window*.42,exp(-distGW*vec3f(3.,.91,.82)));}
-col=fallenGW(col,e,r,select(160.,l,hit));return vec4f((col+glareGW)*vignetteGW,1.);}`
+col=fallenGW(col,e,r,select(160.,l,hit));return vec4f((grainOverGW(col,p.uv)+glareGW)*vignetteGW,1.);}`
