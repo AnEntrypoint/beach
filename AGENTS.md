@@ -61,3 +61,5 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 ## Code rules
 
 No comments in source. Put what the code cannot say in this file.
+
+Porting into the bevy multiplayer game (constraints, state classes, bad-network design): read `docs/PORTING.md` first. The target network benchmark is `docs/NETWORK.md`.
