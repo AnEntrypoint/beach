@@ -326,7 +326,7 @@ fn gasB(p:vec2f)->vec4f{return gasEdgeGW(p,coastBlendB(p));}
 fn gasEdgeGW(p:vec2f,edge:f32)->vec4f{
  let u=(p-gridB()+16.)*12.-.5;let c=vec2i(floor(u));let f=fract(u);
  if washClassGW(c).w<2.{return vec4f(0.);}return gasKnownGW(p,edge);}
-fn raggedGW(p:vec2f)->vec2f{return p+.045*vec2f(sin(p.y*17.3+2.1*sin(p.x*7.9))+.5*sin(p.x*29.+p.y*21.),sin(p.x*15.1+2.3*sin(p.y*9.3))+.5*sin(p.y*27.-p.x*19.));}
+fn raggedGW(p:vec2f)->vec2f{return p+.12*vec2f(sin(p.y*2.3+1.6*sin(p.x*1.1))+.4*sin(p.x*3.9+p.y*2.7),sin(p.x*2.0+1.7*sin(p.y*1.3))+.4*sin(p.y*3.5-p.x*2.6));}
 fn gasKnownGW(p:vec2f,edge:f32)->vec4f{
  let u=(raggedGW(p)-gridB()+16.)*12.-.5;let c=vec2i(floor(u));let f=fract(u);
  return mix(mix(foamNowGW(idx(c)),foamNowGW(idx(c+vec2i(1,0))),f.x),mix(foamNowGW(idx(c+vec2i(0,1))),foamNowGW(idx(c+1)),f.x),f.y)*(1.-edge);}
