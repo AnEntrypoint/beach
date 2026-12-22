@@ -1,7 +1,9 @@
 import { createSession } from './protocol.js';
 import { openTransport } from './transport.js';
+import { loadWorld, saveWorld, clearWorld } from '../game/store.js';
+import { GUESSABLE_BELOW } from '../runtime/options.js';
 import { figureData, MAX_FIGURES, FIGURE_STRIDE } from '../game/figures.js';
-import { ground, trees } from '../game/walk.js';
+import { ground } from '../game/walk.js';
 
 const DAB_SECONDS = 0.25;
 const SLOTS = 15;
@@ -20,20 +22,46 @@ const nostrBundle = () => new Promise((resolve, reject) => {
   document.head.appendChild(script);
 });
 
-function createBadge() {
+function createBadge(name) {
   const badge = document.body.appendChild(document.createElement('div'));
   badge.id = 'room';
-  badge.style.cssText = 'position:fixed;right:8px;top:8px;padding:4px 10px;background:#0007;color:#ffedc2;font:12px/1.4 ui-monospace,monospace;border-radius:10px;pointer-events:none';
+  badge.style.cssText = 'position:fixed;right:8px;top:8px;padding:4px 10px;background:#0007;color:#ffedc2;font:12px/1.4 ui-monospace,monospace;border-radius:10px;cursor:pointer;user-select:none';
+  badge.title = 'Copy the invite link';
+  let copied = 0;
+  badge.addEventListener?.('pointerdown', event => {
+    event.stopPropagation();
+    globalThis.navigator?.clipboard?.writeText(location.href).then(() => { copied = performance.now(); badge.textContent = 'link copied'; }, () => {});
+  });
+  badge.busy = () => copied && performance.now() - copied < 1500;
   return badge;
 }
 
-export function joinRoom({ name, relay, front, fell, read }) {
-  const session = createSession({ id: crypto.getRandomValues(new Uint32Array(1))[0] || 1, now: () => performance.now() });
-  const badge = createBadge();
+const shortName = name => name.length < GUESSABLE_BELOW ? ' · short name, anyone who guesses it can join' : '';
+
+function sessionId(name) {
+  const key = 'glasswater.id:' + name;
+  let id = 0;
+  try {
+    id = Number(sessionStorage.getItem(key));
+    sessionStorage.removeItem(key);
+  } catch {}
+  id ||= crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+  const handOn = () => { try { sessionStorage.setItem(key, String(id)); } catch {} };
+  addEventListener('pagehide', handOn);
+  addEventListener('pageshow', () => { try { sessionStorage.removeItem(key); } catch {} });
+  return id;
+}
+
+export function joinRoom({ name, relay, front, fell, fresh = false }) {
+  if (fresh) clearWorld(name);
+  const saved = loadWorld(name);
+  const session = createSession({ id: sessionId(name), now: () => performance.now() });
+  if (saved) session.restore(saved, saved.clock + Math.max(0, Date.now() - saved.saved) / 1000);
+  fell.connect({ time: () => session.time(), emit: (type, fields) => session.emit(type, fields) });
+  const badge = createBadge(name);
   const handlers = new Map();
-  const strikes = [];
   let queue = [], link = null, status = 'connecting', frames = 0, hold = 0, wipe = false;
-  let dug = 0, sign = 0, cursor = null, reading = false, wasReset = false, last = null, labelled = 0;
+  let last = null, labelled = 0, wasReset = false, restored = Boolean(saved);
 
   const rewind = () => { queue = session.live().filter(event => event.type === 'dig').map(dab); wipe = true; };
   const dab = event => ({ x: event.x, z: event.z, sign: Math.sign(event.tilt), rest: event.power / 100 });
@@ -52,15 +80,21 @@ export function joinRoom({ name, relay, front, fell, read }) {
     status = 'offline';
     console.error('room: ' + error.message);
   });
+  const keep = () => {
+    if (!session.size()) return;
+    saveWorld(name, { clock: session.time(), saved: Date.now(), ...session.snapshot() });
+  };
+  const keeper = setInterval(keep, 5000);
   const pump = setInterval(() => link && session.update(link.send), 50);
-  addEventListener('pagehide', () => { clearInterval(pump); link?.close(); });
+  addEventListener('pagehide', () => { keep(); clearInterval(keeper); clearInterval(pump); link?.close(); });
   front.shiftSpawn((session.id % 9 - 4) * 0.7);
 
   function take(event) {
-    if (event.type === 'dig') queue.push(dab(event));
-    else if (event.type === 'reset' || event.type === 'rebuild') rewind();
+    if (event.type === 'dig') { queue.push(dab(event)); fell.ingest(event); }
+    else if (event.type === 'reset') { rewind(); fell.ingest(event); }
+    else if (event.type === 'rebuild') { rewind(); fell.replace(session.live()); }
     else if (handlers.has(event.type)) handlers.get(event.type)(event, { age: session.time() - event.time / 1000 });
-    else strikes.push(event);
+    else fell.ingest(event);
   }
 
   function brushes(sim) {
@@ -78,38 +112,17 @@ export function joinRoom({ name, relay, front, fell, read }) {
   }
 
   function before(sim) {
-    for (const event of session.drain()) take(event);
-    while (strikes.length && trees.length) {
-      const event = strikes.shift();
-      const view = { x: event.x, z: event.z, yaw: event.yaw, tilt: event.tilt };
-      if (event.type === 'damage') fell.chop(view);
-      else fell.ignite(view);
+    if (restored) {
+      restored = false;
+      rewind();
+      fell.replace(session.live());
     }
+    for (const event of session.drain()) take(event);
     if (wipe) {
       front.setRoom(session.time(), true, []);
       wipe = false;
       hold = 4;
     } else front.setRoom(session.time(), false, brushes(sim));
-  }
-
-  function dig(sim, digging) {
-    if (digging && !reading) {
-      reading = true;
-      read('netToolGW', 16).then(bytes => {
-        const [x, z, held] = new Float32Array(bytes);
-        if (held) cursor = { x, z };
-        reading = false;
-      }, () => { reading = false; });
-    }
-    if (dug > 0 && (dug >= DAB_SECONDS || Math.sign(digging) !== sign) && cursor) {
-      session.emit('dig', { ...cursor, tilt: sign, power: dug * 100 });
-      dug = 0;
-    }
-    if (digging && sim.run) {
-      sign = Math.sign(digging);
-      dug = Math.min(1, dug + sim.dt);
-    }
-    if (!digging && !dug) cursor = null;
   }
 
   function figures(flags) {
@@ -136,27 +149,17 @@ export function joinRoom({ name, relay, front, fell, read }) {
     const moving = Boolean(last) && Math.hypot(pose.x - last.x, pose.z - last.z) > 0.001;
     last = pose;
     session.setSelf({ ...pose, moving, digging: Boolean(state.digging) });
-    if (state.reset && !wasReset) {
-      queue = [];
-      dug = 0;
-      session.emit('reset');
-    }
+    if (state.reset && !wasReset) queue = [];
     wasReset = Boolean(state.reset);
-    dig(sim, state.digging);
     figures(flags);
     const time = performance.now();
     if (time - labelled > 500) {
       labelled = time;
       const others = session.players();
       const rtt = others.length ? ' · ' + Math.round(Math.max(...others.map(player => player.rtt))) + ' ms' : '';
-      badge.textContent = name + ' · ' + (status === 'open' ? others.length + (others.length === 1 ? ' other' : ' others') : status) + rtt;
+      if (!badge.busy?.()) badge.textContent = (name.length > 14 ? name.slice(0, 6) + '…' : name) + ' · ' + (status === 'open' ? others.length + (others.length === 1 ? ' other' : ' others') : status) + rtt + shortName(name);
       badge.dataset.stats = JSON.stringify({ ...session.stats, events: session.size(), hash: session.hash(), time: Math.round(session.time()) });
     }
-  }
-
-  function strike({ chopNow, igniteNow }, view) {
-    if (chopNow) session.emit('damage', view);
-    if (igniteNow) session.emit('ignite', view);
   }
 
   const api = {
@@ -168,5 +171,7 @@ export function joinRoom({ name, relay, front, fell, read }) {
     stats: session.stats,
   };
 
-  return { before, after, strike, api };
+  const stop = () => { clearInterval(keeper); clearInterval(pump); return link?.close(); };
+
+  return { before, after, api, stop };
 }

@@ -51,10 +51,10 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - Generated textures differ from the files by 6% on sand, so files are the default.
 - A pass may set `every` (per tier), `tiers`, `when`, `sim` or `indirect`. `sim` passes run on the fixed tick (60 Hz, 30 Hz on tier 2), and anything that alternates between frames has to follow that tick.
 - `keepGW` holds -1 for "not sampled". `opticsSeenGW` holds the last run's wet flags and grid origin, which keeps skipped optics tiles zero. `listOpticsGW`, `markOpticsGW` and `wetOpticsGW` share one `every` cadence.
-- Breakage and fire (`docs/BREAKAGE.md`): the authoritative rules are `game/breakage.js` and `game/burning.js` over `game/materials.js`, and must stay a pure function of the ordered 16-byte strike events (`node --test tests/breakage.test.mjs`). `game/fell.js` is host glue and `game/tumble.js` moves broken pieces (not authoritative; `walk.js` and `breakView.js` must apply the same pose transform); surfaces, flames and sound are cosmetic. The fire grid follows the stem through `fireIndex`, which `fellBurnGW` in `breakView.js` must mirror.
-- Cut and fire state lives on the CPU (`game/fell.js`), is keyed by plant position and is lost on reload. The fell-aware grove passes (`traceFelledGW`, `cacheFelledGW`) replace the plain ones through `replaces` only while something is cut or burning, so a calm scene pays nothing; `bough.js` generates both from one source.
-- `ground()` in `game/walk.js` is a copy of `bed()` in `tide.js`; change them together. Walking collides with the plant BVH triangles (wood, stone and driftwood, not leaves) and is clamped to 1000 m by 1000 m.
-- The wave solver sees driftwood and rocks through `obstacleGW` in `tide.js`, which repeats their footprints from `anchorGW` and the yaw from `windPoseGW` in `bough.js`; change them together. It raises only the solver bed: `shore.x` stays sand, and spray parcels and the phone renderer ignore obstacles.
+- Breakage and fire (`docs/BREAKAGE.md`): the authoritative rules are `game/breakage.js` and `game/burning.js` over `game/materials.js`, and must stay a pure function of the ordered 16-byte strike events (`node --test tests/breakage.test.mjs`). `game/world.js` owns that state (see Authority below), `game/fell.js` is host glue and `game/tumble.js` moves broken pieces (not authoritative; `walk.js` and `breakView.js` must apply the same pose transform); surfaces, flames and sound are cosmetic. The fire grid follows the stem through `fireIndex`, which `fellBurnGW` in `breakView.js` must mirror.
+- Cut and fire state lives on the CPU (`game/world.js`), is keyed by plant position and is rebuilt from the saved event list. The fell-aware grove passes (`traceFelledGW`, `cacheFelledGW`) replace the plain ones through `replaces` only while something is cut or burning, so a calm scene pays nothing; `bough.js` generates both from one source.
+- `bedHeight` and the shader `bed()` are both in `game/terrain.js`: the shader functions are generated from the source text of the JS ones, so keep those to `const`, `return`, f32-safe arithmetic and the WGSL built-ins they already use. `game/ground.js` re-exports `bedHeight`. `ground()` in `walk.js` adds the dug layer of `game/sand.js`. Walking collides with the plant BVH triangles (wood, stone and driftwood, not leaves) and is clamped to 1000 m by 1000 m.
+- The wave solver sees driftwood and rocks through `obstacleGW` in `game/terrain.js`, which repeats their footprints from `anchorGW` and the yaw that `game/placement.js` gives the drawn plants; change them together. It raises the solver bed, spray lands on top of it (`splashTopGW` in `tide.js`) and `shore` depth over a wet obstacle includes the lift, which both renderers read.
 - Test harnesses must upload `rg8unorm` textures as two channels; writing RGBA into the pore texture draws a fake dot lattice in the foam.
 - Plant wind is stepped on tiers 1 and 2 and traced pixels are reused between steps. Anything new that changes the plant image must be added to `stampGroveGW`.
 - The sea trace on tiers 1 and 2 starts from a coarse pass and the previous frame's distance. The latter is the one exception to "no temporal history": it only seeds the search.
@@ -66,6 +66,16 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - A new module needs a `modulepreload` line in `index.html`; `sw.js` reads those lines to precache the code for offline play.
 - `sw.js` serves code network first and falls back to the cache after a failure or 8 s. `runtime/cache.js` stores the hashed assets and transcoder from the page or the render worker, so they are kept on the first visit, before the service worker controls the page.
 - The NVIDIA driver unrolls constant-trip loops and `highB` is expensive to inline, so a loop that reaches `highB` ends at `N+opaqueZeroGW()`. That is an integer zero the compiler cannot prove. Writing `min(N, x)` does not work: the known maximum still unrolls it.
+## Authority
+
+- Gameplay never reads the GPU. `game/placement.js` is the CPU twin of `groveB`, `originalB` and `anchorGW` in `terrain.js` and uploads `plantPlacedGW`, which `bough.js` draws from; change them together. It snaps the inputs of its hashes so a plant does not depend on who is looking.
+- `game/world.js` is the authoritative core: events apply in (time, author, sequence) order at 60 Hz, late ones by catching one plant up or by rebuilding a shadow world within a time budget and swapping it in. Its caches must be pure functions of the state, or peers diverge.
+- Optimisations of fire and carving must keep `world.hash()` unchanged: compare before and after on a dense burning grove.
+- `game/cursor.js` mirrors the cursor march in `tideStep`; `game/store.js` saves the event list in the browser (`?fresh=1` ignores it).
+- Strike and fire passes are `late` or `when` passes; `machine.armed()` keeps Axe and Fire off until they exist.
+
+## Passes
+
 - `when` passes named in the `later` option of `createMachine` compile the first time their flag appears. Without `?woodcraft=1` or a room that is the fire and felled passes.
 - `coastView` is packed with no gaps and addressed by literal offsets across several modules and `bough.js`: a harness that reads it back must use 1549500 elements or fewer.
 - `phoneBakeGW` must run wherever the phone renderer draws, including the desktop stand-in and `?quality=fast`, where `controls[10].z` is 0.
@@ -73,7 +83,7 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 
 ## Land and far view
 
-- `reliefGW` in `game/terrain.js` and its JS twin `relief` add the inland hills to `bed()` and to walking `ground()`. Change both together. Both use an integer hash so CPU and GPU agree.
+- `reliefGW` in `game/terrain.js` and its JS twin `relief` add the inland hills to `bed()` and to `bedHeight`. Change both together. Both use an integer hash so CPU and GPU agree. The CPU side reaches `relief` through `game/ground.js`.
 - Ray marches must reach `skyClearGW(v)`, not a fixed height, or hills are cut off.
 - The phone ray march grows its minimum step with the step count. A fixed step runs out of steps behind a near ridge and leaves a strip of sky.
 
@@ -83,7 +93,8 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - Both looks are cosmetic and client side. Only render passes may call the hooks: simulation, cursor picking, walking and collisions stay flat. Check after a change that the sim buffers hash the same with both looks on and off.
 - Planet radius 63600 m. The atmosphere tables are bevy's (6360/6500 km), so one world metre is 0.1 atmosphere km. The sun is fixed at the direction `look.js` uses.
 - `tools/make_sky.mjs` bakes the sky and aerial tables (ozone, multiple scattering, marched aerial perspective) for the one sun direction. Rerun it after changing the sun; the file name changes with the bytes. `SKY_EXPOSURE_GW` and `SKY_GRADE_GW` are art choices, and clouds come from the painted sky.
-- The march stops at 320 m; `game/ocean.js` draws the sea beyond it analytically to the curved horizon. Plant and rock traces are not curved (16 mm at 45 m, 0.2 m at 160 m).
+- The full march stops at 320 m; over land `farLandGW` (`look.js`, also used by `pocket.js`) continues to `WORLD_FAR_GW`, and `game/ocean.js` draws the sea beyond it analytically to the curved horizon. Plant and rock traces are not curved (16 mm at 45 m, 0.2 m at 160 m).
+- Offsets into `coastView` are the `cv...GW` constants in `tide.js`; do not write literal indices.
 - Default off: the planet sky did not clearly beat the painted one and adds up to 0.35 ms to `photo`; curvature moves the horizon by only a few pixels.
 
 ## Multiplayer (`?room=name`, off by default)
@@ -91,19 +102,27 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - `net/protocol.js` is the whole protocol, pure and clock-injected; `net/transport.js` adapts wireweave;
   `net/room.js` joins it to the game; `game/figures.js` draws the others. None of it is loaded without `?room=`, so
   these files are deliberately not preloaded in `index.html`.
+- The protocol is version 2: damage and ignite events carry their 16 strike bytes, and a saved session restores through `snapshot`/`restore`.
 - `tide.js` declares `netIdleGW` and `netSandGW` stubs which the `room` look in `figures.js` replaces. Remote brushes
   travel in `controls[12..27]`, filled by `front.setRoom`.
 - `globalThis.beachRoom` exists only in a room: `emit('damage'|'ignite', {x, z, yaw, tilt, power})` sends an event
   without applying it locally, and `on(type, (event, {age}) => …)` replaces the default remote handling, which
-  calls `fell.chop(view)` or `fell.ignite(view)`.
+  hands the sender's bytes to `fell.ingest`.
+- `?room` or `?room=new` is replaced by a random link before options are read.
 - Peers are untrusted and anyone who knows a room name can join it and, as with any WebRTC link, see the
   addresses of the others.
 - `?relay=ws://127.0.0.1:7777` with `node tools/relay.mjs <wireweave checkout>` keeps testing off public relays.
   Never test against public relays. Without `?relay` the wireweave default public relays and STUN are used.
 - `node --test --test-force-exit tests/*.test.mjs` (needs `ws` from a wireweave checkout at `../wireweave` or
   `WIREWEAVE_DIR`).
-- `vendor/wireweave`, `vendor/xstate` and `vendor/nostr-tools` are unmodified copies, comments included; see
+- `vendor/wireweave` and `vendor/nostr-tools` are unmodified copies, comments included; see
   `vendor/PINS.md`.
+
+## Soft bodies
+
+- `softStirGW` and `softHearGW` in `game/soft.js` are cosmetic: the water stubs `softStir*GW` are replaced
+  only by `options.props`, and `game/softSound.js` reads `softHearGW` back for sound only.
+- The towel is kept off meshes by `softHeightGW`, which samples one top height per cell over the towel's box.
 
 ## Code rules
 

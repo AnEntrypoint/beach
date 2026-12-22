@@ -8,11 +8,16 @@ export function createWoodcraft(boxes, controls) {
   const mark = document.body.appendChild(document.createElement('div'));
   mark.style.cssText = MARK;
   mark.hidden = true;
-  let until = 0;
+  let until = 0, sharp = true;
+  const buttons = () => [axe.element, fire.element].filter(Boolean);
   return {
-    wishes() {
-      const chopNow = Boolean(controls.chop?.pressed || axe.press.pressed);
-      const igniteNow = Boolean(controls.ignite?.pressed || fire.press.pressed);
+    wishes(armed = true) {
+      if (armed !== sharp) {
+        sharp = armed;
+        for (const element of buttons()) { element.style.opacity = armed ? '' : '.45'; element.title = armed ? '' : 'Still getting ready'; }
+      }
+      const chopNow = armed && Boolean(controls.chop?.pressed || axe.press.pressed);
+      const igniteNow = armed && Boolean(controls.ignite?.pressed || fire.press.pressed);
       const now = performance.now();
       if (chopNow || igniteNow) until = now + HINT_SECONDS;
       mark.hidden = now > until;

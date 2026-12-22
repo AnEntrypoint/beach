@@ -190,7 +190,7 @@ fn solidGW(uv:vec2f)->f32{
  let plant=textureSampleLevel(groveView,nearestSampler,uv,0.).w;
  let solid=select(360.,hit,hit>=0.);
  return select(solid,min(solid,plant),plant>.01&&plant<179.);}
-fn coverHiddenGW()->bool{return controls[10].z>.5||coastView[1205434u].w<0.;}
+fn coverHiddenGW()->bool{return controls[10].z>.5||coastView[cvEyeGW].w<0.;}
 fn traceCanopyGW(p:Pixel)->vec4f{
  if coverHiddenGW(){return vec4f(0.);}
  let e=eyeB();let r=viewRay(p.uv);let solid=solidGW(p.uv);

@@ -60,6 +60,22 @@ export function crashSound(material){
  burst(at+.02,.25,material.shape==='lump'?2500:900,.8,.25)
 }
 
+export function igniteSound(){
+ if(!live())return
+ const at=context.currentTime,source=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain()
+ source.buffer=buffer();source.loop=true
+ filter.type='bandpass';filter.Q.value=.8
+ filter.frequency.setValueAtTime(120,at)
+ filter.frequency.exponentialRampToValueAtTime(1400,at+.35)
+ filter.frequency.exponentialRampToValueAtTime(260,at+1.3)
+ gain.gain.setValueAtTime(.001,at)
+ gain.gain.exponentialRampToValueAtTime(.7,at+.22)
+ gain.gain.exponentialRampToValueAtTime(.001,at+1.4)
+ source.connect(filter).connect(gain).connect(output)
+ source.start(at);source.stop(at+1.45)
+ for(let i=0;i<12;i++)burst(at+.15+Math.random()*.9,.006+Math.random()*.02,1800+Math.random()*3800,3,.1+Math.random()*.3,'highpass')
+}
+
 export function crackleSound(level){
  if(!live())return
  if(!crackle){

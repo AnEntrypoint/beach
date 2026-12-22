@@ -1,8 +1,10 @@
 export const MAGIC = 0xb7;
-export const VERSION = 1;
+export const VERSION = 2;
 export const TYPES = { dig: 1, reset: 2, damage: 3, ignite: 4 };
 const NAMES = Object.fromEntries(Object.entries(TYPES).map(([name, code]) => [code, name]));
 export const EVENT_BYTES = 21;
+export const BODY_BYTES = 16;
+export const STRIKE_EVENT_BYTES = EVENT_BYTES + BODY_BYTES;
 const HEADER_BYTES = 36;
 const SUMMARY_BYTES = 9;
 export const WINDOW = 256;
@@ -10,6 +12,7 @@ export const PACKET_MAX = 1100;
 export const AUTHORS_MAX = 24;
 export const PEERS_MAX = 11;
 export const LOG_MAX = 12000;
+export const SAVED_MAX = 4000;
 const BUSY_MS = 100;
 const IDLE_MS = 333;
 const STEP_AHEAD_MS = 1000;
@@ -20,6 +23,8 @@ const EXTRAPOLATE_MS = 300;
 const DELAY_MAX_MS = 2500;
 const SNAP_METRES = 6;
 const TURN = Math.PI * 2;
+const carriesBody = type => type === 'damage' || type === 'ignite';
+export const eventBytes = type => carriesBody(type) ? STRIKE_EVENT_BYTES : EVENT_BYTES;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const putI24 = (view, at, v) => { const u = clamp(Math.round(v), -0x800000, 0x7fffff) & 0xffffff; view.setUint16(at, u & 0xffff, true); view.setUint8(at + 2, u >> 16); };
@@ -39,12 +44,13 @@ export function writeEvent(view, at, event) {
   view.setUint16(at + 17, packYaw(event.yaw), true);
   view.setInt8(at + 19, packTilt(event.tilt));
   view.setUint8(at + 20, event.power);
+  if (carriesBody(event.type)) for (let i = 0; i < BODY_BYTES; i++) view.setUint8(at + EVENT_BYTES + i, event.bytes?.[i] ?? 0);
 }
 
 export function readEvent(view, at) {
   const type = NAMES[view.getUint8(at + 10)];
   if (!type) return null;
-  return {
+  const event = {
     author: view.getUint32(at, true),
     seq: view.getUint16(at + 4, true),
     time: view.getUint32(at + 6, true),
@@ -55,10 +61,12 @@ export function readEvent(view, at) {
     tilt: unpackTilt(view.getInt8(at + 19)),
     power: view.getUint8(at + 20),
   };
+  if (carriesBody(type)) event.bytes = new Uint8Array(view.buffer.slice(view.byteOffset + at + EVENT_BYTES, view.byteOffset + at + STRIKE_EVENT_BYTES));
+  return event;
 }
 
 export function hashEvent(event) {
-  const bytes = new Uint8Array(EVENT_BYTES);
+  const bytes = new Uint8Array(eventBytes(event.type));
   writeEvent(new DataView(bytes.buffer), 0, event);
   let h = 0x811c9dc5;
   for (const b of bytes) h = Math.imul(h ^ b, 0x01000193) >>> 0;
@@ -143,11 +151,11 @@ export function createSession({ id, now }) {
 
   const wiped = event => Boolean(horizon) && (event.type === 'dig' || event.type === 'reset') && compareEvents(event, horizon) < 0;
 
-  function emit(type, { x = 0, z = 0, yaw = 0, tilt = 0, power = 0 } = {}) {
+  function emit(type, { x = 0, z = 0, yaw = 0, tilt = 0, power = 0, bytes } = {}) {
     const entry = track(id);
     if (!TYPES[type] || !entry || seq >= 0xfffe) return null;
     lastTime = Math.max(lastTime + 1, Math.round(room()), horizon ? horizon.time + 1 : 0);
-    const event = readBack({ author: id, seq: ++seq, time: lastTime, type, x, z, yaw, tilt, power: clamp(Math.round(power), 0, 255) });
+    const event = readBack({ author: id, seq: ++seq, time: lastTime, type, x, z, yaw, tilt, power: clamp(Math.round(power), 0, 255), bytes });
     mark(entry, event.seq);
     admit(event, true);
     for (const peer of peers.values()) peer.urgent = true;
@@ -155,7 +163,7 @@ export function createSession({ id, now }) {
   }
 
   function readBack(event) {
-    const view = new DataView(new ArrayBuffer(EVENT_BYTES));
+    const view = new DataView(new ArrayBuffer(eventBytes(event.type)));
     writeEvent(view, 0, event);
     return readEvent(view, 0);
   }
@@ -208,12 +216,13 @@ export function createSession({ id, now }) {
     const events = [];
     let size = base;
     for (const item of due(peer, time)) {
-      if (size + EVENT_BYTES > PACKET_MAX) break;
+      const length = eventBytes(item.record.event.type);
+      if (size + length > PACKET_MAX) break;
       const free = item.record.mine && !peer.sent.has(item.key) && events.length < 8;
-      if (!free && peer.budget < EVENT_BYTES) break;
-      peer.budget -= EVENT_BYTES;
+      if (!free && peer.budget < length) break;
+      peer.budget -= length;
       events.push(item);
-      size += EVENT_BYTES;
+      size += length;
     }
     const bytes = new Uint8Array(size);
     const view = new DataView(bytes.buffer);
@@ -244,7 +253,7 @@ export function createSession({ id, now }) {
     view.setUint8(at++, events.length);
     for (const { key, record } of events) {
       writeEvent(view, at, record.event);
-      at += EVENT_BYTES;
+      at += eventBytes(record.event.type);
       const sent = peer.sent.get(key);
       if (sent) { sent.count++; sent.last = time; }
       else peer.sent.set(key, { first: peer.packets, last: time, count: 1 });
@@ -358,7 +367,13 @@ export function createSession({ id, now }) {
       }
       entries.set(who, { floor, contig, held });
     }
-    if (at >= length || at + 1 + view.getUint8(at) * EVENT_BYTES !== length) return null;
+    if (at >= length) return null;
+    let end = at + 1;
+    for (let i = view.getUint8(at); i > 0; i--) {
+      if (end + EVENT_BYTES > length) return null;
+      end += eventBytes(NAMES[view.getUint8(end + 10)]);
+    }
+    if (end !== length) return null;
     return { entries, eventsAt: at };
   }
 
@@ -387,7 +402,7 @@ export function createSession({ id, now }) {
     });
     if (newest) peer.known = theirs.entries;
     const arrived = [];
-    for (let i = 0, at = theirs.eventsAt + 1; i < view.getUint8(theirs.eventsAt); i++, at += EVENT_BYTES) {
+    for (let i = 0, at = theirs.eventsAt + 1; i < view.getUint8(theirs.eventsAt); i++, at += eventBytes(NAMES[view.getUint8(at + 10)])) {
       const event = readEvent(view, at);
       if (!event || !event.seq || event.author === id) continue;
       arrived.push(event);
@@ -398,11 +413,43 @@ export function createSession({ id, now }) {
     }
     for (const event of arrived.sort(compareEvents)) {
       const entry = track(event.author);
-      if (!entry || !mark(entry, event.seq)) continue;
+      if (!entry || !mark(entry, event.seq) || log.has(keyOf(event.author, event.seq))) continue;
       if (admit(event, false)) fresh.push(event);
     }
     if (newest) compare(peer, theirs.entries, view.getUint32(30, true));
     return true;
+  }
+
+  function snapshot(limit = SAVED_MAX) {
+    let events = [...log.values()].map(record => record.event).sort(compareEvents);
+    for (let i = 0, over = events.length - limit; over > 0 && i < events.length; i++) {
+      if (events[i].type !== 'dig') continue;
+      events[i] = null;
+      over--;
+    }
+    events = events.filter(Boolean).slice(-limit);
+    return { authors: [...authors].map(([author, entry]) => [author, entry.floor, entry.contig, [...entry.held]]), events };
+  }
+
+  function restore(saved, seconds) {
+    offset = Math.max(offset, seconds * 1000 - (now() - born));
+    for (const [author, floor, contig, held] of saved.authors) {
+      const entry = track(author);
+      if (entry) Object.assign(entry, { floor, contig, held: new Set(held) });
+    }
+    for (const source of [...saved.events].sort(compareEvents)) {
+      const entry = track(source.author);
+      if (!TYPES[source.type] || !entry || log.has(keyOf(source.author, source.seq))) continue;
+      if (!covers(entry, source.seq)) {
+        if (source.seq > entry.contig + WINDOW) entry.contig = source.seq - 1;
+        mark(entry, source.seq);
+      }
+      const event = readBack(source);
+      admit(event, true);
+      if (event.author === id) { seq = Math.max(seq, event.seq); lastTime = Math.max(lastTime, event.time); }
+    }
+    const own = authors.get(id);
+    if (own) seq = Math.max(seq, own.contig);
   }
 
   function drain() {
@@ -463,7 +510,7 @@ export function createSession({ id, now }) {
   }
 
   return {
-    id, emit, addPeer, removePeer, update, receive, drain, live, players, stats,
+    id, emit, addPeer, removePeer, update, receive, drain, restore, snapshot, live, players, stats,
     setSelf: state => { self = state; },
     time: () => room() / 1000,
     hash: () => hash,

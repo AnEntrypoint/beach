@@ -18,11 +18,75 @@ export function relief(x,y){
 }
 
 const picture=(full,small,later)=>({source:'cdn/'+full,small:'cdn/'+small,later})
+const {sin,cos,min,max}=Math
+const clamp=(v,lo,hi)=>min(hi,max(lo,v))
+const smoothstep=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t)}
+const mix=(a,b,t)=>a+(b-a)*t
+
+function coast3(x,y){return y+.98*sin(.55*x)+1.1*sin(.23*x+1);}
+function barAxisB(x){return -9.55+1.68*sin(.146*x-.44)+.46*sin(.31*x+.81);}
+function duneLineB(x){return 23.3+2.42*sin(.182*x+.73)+1.46*sin(.43*x-.3);}
+function beachBedGW(x,y){
+ const d=coast3(x,y);const z=y-barAxisB(x);
+ const bar=.205*smoothstep(-2.65,.16,z)*(1-smoothstep(.16,3.45,z))-.12*smoothstep(-5,-3.7,z)*(1-smoothstep(-3.7,-1,z));
+ return bar+.093*clamp(d,-22,24)+.21*smoothstep(1,6,d)*sin(.95*x+.3*y)*sin(y*.99)+.052*sin(x*1.7+y)*cos(.93*y);}
+function inlandBedGW(x,y,beach){
+ const z=y-duneLineB(x);const ridge=smoothstep(-5.8,1.8,z)*(1-smoothstep(1.8,7.4,z));
+ const basin=.09*sin(.49*x+.47*y)+.058*sin(.77*y-.79*x)+.026*sin(x*1.41+.96*y);
+ const sand=.8+.031*clamp(y-8,0,23)+basin+.085*cos(1.33*y+.97*sin(.54*x));
+ const bank=ridge*(.92+.48*sin(.31*x+.4)+.21*cos(.79*x+.55*y));
+ const jungle=smoothstep(1,16,z)*(1.7+.41*sin(.27*x+.23*y)+.33*cos(.53*y));
+ return mix(beach,sand+bank+jungle,smoothstep(6.5,11.8,y));}
+
+export const duneLine=duneLineB
+export function bedHeight(x,y){
+ const beach=beachBedGW(x,y)
+ if(y<6.5)return beach
+ return inlandBedGW(x,y,beach)+relief(x,y)}
+
+const shaderForm=form=>{
+ const [,name,params,body]=String(form).match(/^function (\w+)\(([^)]*)\)\{([\s\S]*)\}$/)
+ return `fn ${name}(${params.split(',').map(p=>p+':f32')})->f32{${body.replace(/\bconst /g,'let ')}}`
+}
+const bedForms=[coast3,barAxisB,duneLineB,beachBedGW,inlandBedGW].map(shaderForm).join('\n')
+
 export const textures={
 grassGroundGW:picture('value.dfefecf9273300d229a04f67cb7063088fa0140802864d7f77cc1abe4538d6e9.jpg','value.906fd7687ee7d080a7c46169111f010941e20e919259e2ecc60ed6cf24a55b1c.webp',[108,101,47,255]),
 rockGroundGW:picture('value.208e2c15e211593fa1db5756a7ac2d69127b9a8fd37e36ef460dc9d5f5882fc3.jpg','value.be5e89bf94d13efafc8f10a00ccdd3f7ad29b9dc6eb14deabea9b84228493941.webp',[92,88,73,255])}
 
 export const shader=`
+${bedForms}
+fn bed(p:vec2f)->f32{
+ let beach=beachBedGW(p.x,p.y);if p.y<6.5{return beach;}
+ return inlandBedGW(p.x,p.y,beach)+reliefGW(p);}
+fn anchorGW(id:u32)->vec3f{
+ let f=f32(id);let group=floor(f/4.);let member=f%4.;
+ let mid=group*5.7-32.;let tile=round((controls[2].x-mid)/68.4);
+ let seed=vec2f(group,tile)+.57;let pick=diceLL(seed*3.4);
+ let x=mid+tile*68.4+2.8*(pick-.5)+1.05*(member-1.5);
+ let line=duneLineB(x);
+ var z=line-5.2+5.5*diceLL(seed-1.7)+1.54*sin(f*33.4+tile);
+ let far=min(1.,abs(tile));let roam=vec2f(diceLL(vec2f(f,tile*7.3))-.5,diceLL(vec2f(tile*3.1,f+9.))-.5)*far;
+ var size=(.68+.65*diceLL(seed+7.))*(.72+.44*cos(f*3.+pick));
+ if id>=48u&&id<54u{z=line-4.+4.*pick;size=1.6+2.4*diceLL(seed+member);}
+ z+=roam.y*5.;size*=1.+.7*roam.x*roam.y*4.;
+ if id>=54u{
+  let driftX=array<f32,6>(-9.6,15.,-24.,8.7,-13.1,22.)[id-54u];
+  let lap=round((controls[2].x-driftX)/54.);let stray=(diceLL(vec2f(f,lap*5.7))-.5)*min(1.,abs(lap));
+  let dx=driftX+54.*lap+22.*stray;
+  return vec3f(dx,10.8+2.7*sin(f*6.85+dx*.19)+2.*stray,select(.73,1.97,id==54u||id==55u));}
+ return vec3f(x+14.*roam.x,z,size);}
+
+fn obstacleGW(p:vec2f)->f32{
+ if p.y<5.8{return 0.;}
+ var top=0.;
+ for(var id=select(54u,48u,p.y>11.);id<select(60u,54u,p.y>17.);id++){
+  let a=anchorGW(id);let d=p-a.xy;if dot(d,d)>.45*a.z*a.z{continue;}
+  let turn=6.28*diceLL(floor(a.xy*64.)/64.+17.);let axis=vec2f(cos(turn),sin(turn));
+  let local=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)))/a.z;
+  if id>=54u{let r=length(vec2f(max(abs(local.x)-.34,0.),local.y-.02))/.19;top=max(top,.2*a.z*sqrt(max(0.,1.-r*r)));}
+  else{let r=length(local/vec2f(.46,.5));top=max(top,.36*a.z*sqrt(max(0.,1.-r*r)));}}
+ return top;}
 fn latticeLandGW(c:vec2i)->f32{
  var h=(bitcast<u32>(c.x)*0x8da6b343u)^(bitcast<u32>(c.y)*0xd8163841u);
  h=(h^(h>>16u))*0x7feb352du;h=(h^(h>>15u))*0x846ca68bu;

@@ -98,25 +98,6 @@ return vec4f(0.);}
 
 const N=384u;
 fn idx(p:vec2i)->u32{let a=vec2u(clamp(p,vec2i(0),vec2i(383)));return a.x+a.y*N;}
-fn coast3(p:vec2f)->f32{return p.y+.98*sin(.55*p.x)+1.1*sin(.23*p.x+1.);}
-
-fn barAxisB(x:f32)->f32{return -9.55+1.68*sin(.146*x-.44)+.46*sin(.31*x+.81);}
-fn barBedB(p:vec2f)->f32{
- let z=p.y-barAxisB(p.x);
- return .205*smoothstep(-2.65,.16,z)*(1.-smoothstep(.16,3.45,z))-.12*smoothstep(-5.,-3.7,z)*(1.-smoothstep(-3.7,-1.,z));}
-
-fn duneLineB(x:f32)->f32{return 23.3+2.42*sin(.182*x+.73)+1.46*sin(.43*x-.3);}
-fn bed(p:vec2f)->f32{
- let d=coast3(p);
- let beach=barBedB(p)+.093*clamp(d,-22.,24.)+.21*smoothstep(1.,6.,d)*sin(.95*p.x+.3*p.y)*sin(p.y*.99)+.052*sin(p.x*1.7+p.y)*cos(.93*p.y);
- if p.y<6.5{return beach;}
- let z=p.y-duneLineB(p.x);let ridge=smoothstep(-5.8,1.8,z)*(1.-smoothstep(1.8,7.4,z));
- let basin=.09*sin(.49*p.x+.47*p.y)+.058*sin(.77*p.y-.79*p.x)+.026*sin(p.x*1.41+.96*p.y);
- let sand=.8+.031*clamp(p.y-8.,0.,23.)+basin+.085*cos(1.33*p.y+.97*sin(.54*p.x));
- let bank=ridge*(.92+.48*sin(.31*p.x+.4)+.21*cos(.79*p.x+.55*p.y));
- let jungle=smoothstep(1.,16.,z)*(1.7+.41*sin(.27*p.x+.23*p.y)+.33*cos(.53*p.y));
- return mix(beach,sand+bank+jungle,smoothstep(6.5,11.8,p.y))+reliefGW(p);}
-
 fn spectrumB(p:vec2f,t:f32)->vec3f{
 
  let deepRun=max(0.,-p.y-12.);let ramp=min(1.,deepRun/16.);
@@ -162,8 +143,8 @@ fn initialSeaGW(p:vec2f,t:f32)->vec3f{
  return mix(vec3f(tide-.398*clamp(controls[6].w,1.,2.2),0.,0.),src,smoothstep(6.,16.,-p.y));}
 fn viewRay(u:vec2f)->vec3f{let m=controls[0];let axes=controls[9];let xy=(u-.5)*vec2f(m.w,-1.)*1.04;let f=vec3f(axes.x,0.,-axes.y);let r=vec3f(axes.y,0.,axes.x);return normalize(r*xy.x+f*(axes.w+xy.y*axes.z)+vec3f(0,xy.y*axes.w-axes.z,0));}
 
-fn eyeB()->vec3f{return coastView[1205434u].xyz;}
-fn prepareViewGW(i:u32){if i==0u{var eye=computeEyeGW();if controls[10].x==5.{eye.y=-1.8;}coastView[1205434u]=vec4f(eye,waterGapB(eye));}}
+fn eyeB()->vec3f{return coastView[cvEyeGW].xyz;}
+fn prepareViewGW(i:u32){if i==0u{var eye=computeEyeGW();if controls[10].x==5.{eye.y=-1.8;}coastView[cvEyeGW]=vec4f(eye,waterGapB(eye));}}
 fn computeEyeGW()->vec3f{let a=controls[2];let uv=(a.xy-gridB()+16.)*12.-.5;let j=vec2i(floor(uv));let f=fract(uv);let x=vec2i(1,0);
  let ground=mix(mix(coastView[idx(j)].x,coastView[idx(j+x)].x,f.x),mix(coastView[idx(j+x.yx)].x,coastView[idx(j+1)].x,f.x),f.y);
  return vec3f(a.x,1.55+max(.55*smoothstep(4.,14.,-a.y),mix(bed(a.xy),ground,.9)),a.y);}
@@ -220,7 +201,8 @@ fn jwPutGW(i:u32,v:vec4f){jetWater[i]=v;}
 var<storage,read> jetReturn:array<vec4f>;
 fn jetColumn(j:vec2i)->i32{return (j.y/2-18)*192+j.x/2;}
 fn jetBase(i:u32)->vec2i{return vec2i(i32(i%192u),i32(i/192u+18u))*2;}
-fn sumTopGW(i:u32){let j=jetBase(i);let top=.25*(waterCell(j)+waterCell(j+1)+waterCell(j+vec2i(1,0))+waterCell(j+vec2i(0,1)));dryBlocksGW[9216u+i]=bitcast<u32>(top);}
+fn splashTopGW(j:vec2i)->f32{let lift=obstacleGW((vec2f(j)+.5)/12.-16.+gridB());if lift<=0.{return waterCell(j);}return max(waterCell(j),shore[idx(j)].x+lift);}
+fn sumTopGW(i:u32){let j=jetBase(i);let top=.25*(splashTopGW(j)+splashTopGW(j+1)+splashTopGW(j+vec2i(1,0))+splashTopGW(j+vec2i(0,1)));dryBlocksGW[9216u+i]=bitcast<u32>(top);}
 fn jetTop(i:u32)->f32{return bitcast<f32>(dryBlocksGW[9216u+i]);}
 fn jetCell(c:vec3i)->u32{return u32(c.x+192*c.y+20736*c.z);}
 fn jetLevel(k:i32)->f32{return -.48+.16*f32(k);}
@@ -690,7 +672,7 @@ let trail=mix(mix(currentTrailGW(a,shiftTrail),currentTrailGW(a+x,shiftTrail),f.
 let rel=(vec2f(j)+.5)/12.-16.+gridB()-controls[2].xy;
 let footV=vec2f(cos(controls[2].z),sin(controls[2].z))*sign(controls[3].y)*.127;
 let wake=exp(-42.*dot(rel-footV,rel-footV))*smoothstep(.0,.08,abs(controls[3].y))*smoothstep(.008,.1,b.y);
-return vec4f(v,max(wake,max(trail*exp(-dt*1.37),max(breaker,.31*push))),h);}
+return vec4f(v,max(softStirWakeGW(rel+controls[2].xy),max(wake,max(trail*exp(-dt*1.37),max(breaker,.31*push)))),h);}
 
 var<storage,read_write> sediment:array<vec4f>;
 fn sandSlotGW(i:u32)->u32{return ringSlotGW(i,gridB());}
@@ -786,7 +768,7 @@ fn initialSW(i:u32,dt:f32)->vec4f{let v=priorBedGW(i);let oldId=lastIndexGW(i,ve
  let dir=vec2f(controls[9].x,-controls[9].y);
  let off=p-controls[2].xy-vec2f(-dir.y,dir.x)*sign(controls[3].y)*.127;
  let kick=off*(21.*controls[3].z+950.*abs(controls[3].y))*exp(-dot(off,off)*18.)*min(.32,a.x)*min(dt,.037);
- a+=vec4f(0.,kick,0.);}return a;}
+ a+=vec4f(0.,kick,0.);}return softStirKickGW(p,a,dt);}
 
 var<storage,read_write> swell7:array<vec4f>;
 
@@ -922,7 +904,7 @@ fn advanceShelf(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,c
  for(var k=0;k<4;k++){let dir=array<vec2i,4>(vec2i(1,0),vec2i(-1,0),vec2i(0,1),vec2i(0,-1))[k];let b=swell7[24577u+shelfIndex(j+dir)];
  net+=faceSW(vec4f(a.xyz,0.),vec4f(b.xyz,0.),a.w,b.w,vec2f(dir),a.yz/max(.0001,a.x));}
  let next=evolveSW(vec4f(a.xyz,0.),net/6.,a.w,p,min(dt,.0372)*.5,controls[1].x);
- let result=vec4f(next.xyz,a.w);coastView[i+147456u]=result;return result;}
+ let result=vec4f(next.xyz,a.w);coastView[i+cvShelfGW]=result;return result;}
 fn shelfB(p:vec2f,base:f32)->vec4f{
  let reachB=max(smoothstep(23.1,29.65,-p.y),smoothstep(57.,63.5,abs(p.x-shelfOrigin())));
  var oceanB=vec4f(0.);
@@ -1046,7 +1028,7 @@ fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
  let j=vec2i(i32(i%32u),i32(i/32u));let origin=j*12;
  var top=-100.;var low=100.;
  for(var z=-1;z<=12;z++){
-  let start=172032u+idx(origin+vec2i(0,z));
+  let start=cvSurfGW+idx(origin+vec2i(0,z));
   for(var x=-1;x<=12;x++){
    let h=coastView[start+u32(clamp(origin.x+x,0,383))-u32(origin.x)].x;
    top=max(h,top);low=min(low,h);}}
@@ -1056,59 +1038,47 @@ fn boundSeaGW(i:u32){if controls[10].z>.5{return;}
     let index=headIdB(base+vec2i(x,z));let sample=shGetGW(index);
     plume=max(plume,sample.z);roof=max(roof,sample.y);}}}
 
- coastView[614506u+i]=vec4f(top+.003,low-.003,plume,roof);}
-fn bayBoundsGW(i:u32){if controls[10].z>.5{return;}let base=615530u+2u*(i%4u)+16u*(i/4u);var h=coastView[base];for(var k=1u;k<4u;k++){let v=coastView[base+k%2u+8u*(k/2u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[1205418u+i]=h;}
-fn wideBoundsGW(i:u32){if controls[10].z>.5{return;}var h=vec4f(-100.,100.,0.,-100.);let base=614506u+4u*(i%8u)+128u*(i/8u);
- for(var k=0u;k<16u;k++){let v=coastView[base+k%4u+32u*(k/4u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[615530u+i]=h;}
+ coastView[cvTileGW+i]=vec4f(top+.003,low-.003,plume,roof);}
+fn bayBoundsGW(i:u32){if controls[10].z>.5{return;}let base=cvBigGW+2u*(i%4u)+16u*(i/4u);var h=coastView[base];for(var k=1u;k<4u;k++){let v=coastView[base+k%2u+8u*(k/2u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[cvBayGW+i]=h;}
+fn wideBoundsGW(i:u32){if controls[10].z>.5{return;}var h=vec4f(-100.,100.,0.,-100.);let base=cvTileGW+4u*(i%8u)+128u*(i/8u);
+ for(var k=0u;k<16u;k++){let v=coastView[base+k%4u+32u*(k/4u)];let low=min(h.y,v.y);h=max(h,v);h.y=low;}coastView[cvBigGW+i]=h;}
+const cvShoreGW=0u;
+const cvShelfGW=147456u;
+const cvSurfGW=172032u;
+const cvGroveGW=319488u;
+const cvShadeGW=319534u;
+const cvAnchorGW=466990u;
+const cvDetailGW=467038u;
+const cvBoilGW=467050u;
+const cvTileGW=614506u;
+const cvBigGW=615530u;
+const cvLensGW=615594u;
+const cvBayGW=1205418u;
+const cvEyeGW=1205434u;
+const cvStampGW=1205435u;
+const cvBedGW=1205436u;
+const cvWoodGW=1352892u;
+const cvWashGW=1549500u;
 var<storage,read_write> coastView:array<vec4f>;
 
 fn lowerLevelGW(i:u32)->f32{return drawnSeaGW[i].x;}
 
 fn classifyWashGW(i:u32){let base=vec2i(i32(i%48u),i32(i/48u))*8;var occupied=false;var wet=false;var activeFlow=false;var mixed=false;var present=false;
- let first=coastView[172032u+idx(base)];let ref_=first.yz;
+ let first=coastView[cvSurfGW+idx(base)];let ref_=first.yz;
  for(var z=-1;z<=8;z++){for(var x=-1;x<=8;x++){
- let j=idx(base+vec2i(x,z));let gas=foamNowGW(j);let a=coastView[172032u+j];wet=wet||shore[j].y>.002;
+ let j=idx(base+vec2i(x,z));let gas=foamNowGW(j);let a=coastView[cvSurfGW+j];wet=wet||shore[j].y>.002;
  occupied=occupied||any(gas!=vec4f(0.));activeFlow=activeFlow||gas.y>.00005;
  if a.w>.5{present=true;mixed=mixed||first.w<=.5||any(a.yz!=ref_);}
  }}
  let kind=select(select(0.,1.,wet),select(2.,3.,activeFlow),occupied);
- coastView[1549500u+i]=vec4f(ref_,select(0.,select(1.,2.,mixed),present),kind);}
-fn anchorGW(id:u32)->vec3f{
- let f=f32(id);let group=floor(f/4.);let member=f%4.;
- let mid=group*5.7-32.;let tile=round((controls[2].x-mid)/68.4);
- let seed=vec2f(group,tile)+.57;let pick=diceLL(seed*3.4);
- let x=mid+tile*68.4+2.8*(pick-.5)+1.05*(member-1.5);
- let line=duneLineB(x);
- var z=line-5.2+5.5*diceLL(seed-1.7)+1.54*sin(f*33.4+tile);
- let far=min(1.,abs(tile));let roam=vec2f(diceLL(vec2f(f,tile*7.3))-.5,diceLL(vec2f(tile*3.1,f+9.))-.5)*far;
- var size=(.68+.65*diceLL(seed+7.))*(.72+.44*cos(f*3.+pick));
- if id>=48u&&id<54u{z=line-4.+4.*pick;size=1.6+2.4*diceLL(seed+member);}
- z+=roam.y*5.;size*=1.+.7*roam.x*roam.y*4.;
- if id>=54u{
-  let driftX=array<f32,6>(-9.6,15.,-24.,8.7,-13.1,22.)[id-54u];
-  let lap=round((controls[2].x-driftX)/54.);let stray=(diceLL(vec2f(f,lap*5.7))-.5)*min(1.,abs(lap));
-  let dx=driftX+54.*lap+22.*stray;
-  return vec3f(dx,10.8+2.7*sin(f*6.85+dx*.19)+2.*stray,select(.73,1.97,id==54u||id==55u));}
- return vec3f(x+14.*roam.x,z,size);}
+ coastView[cvWashGW+i]=vec4f(ref_,select(0.,select(1.,2.,mixed),present),kind);}
+fn packCoast(n:u32){let i=n+cvSurfGW;if i<cvBoilGW{coastView[i]=packCoastValue(vec4f(0.),i,0.);}}
+fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}if i<cvSurfGW{return outerSurf[i-147456u];}
 
-fn obstacleGW(p:vec2f)->f32{
- if p.y<5.8{return 0.;}
- var top=0.;
- for(var id=select(54u,48u,p.y>11.);id<select(60u,54u,p.y>17.);id++){
-  let a=anchorGW(id);let d=p-a.xy;if dot(d,d)>.45*a.z*a.z{continue;}
-  let turn=6.28*diceLL(a.xy+17.);let axis=vec2f(cos(turn),sin(turn));
-  let local=vec2f(dot(d,axis),dot(d,vec2f(-axis.y,axis.x)))/a.z;
-  if id>=54u{let r=length(vec2f(max(abs(local.x)-.34,0.),local.y-.02))/.19;top=max(top,.2*a.z*sqrt(max(0.,1.-r*r)));}
-  else{let r=length(local/vec2f(.46,.5));top=max(top,.36*a.z*sqrt(max(0.,1.-r*r)));}}
- return top;}
+ if i>=cvAnchorGW{let a=anchorGW(i-cvAnchorGW);return vec4f(a.xy,a.z,bed(a.xy));}
+ if i>=cvShadeGW{
 
-fn packCoast(n:u32){let i=n+172032u;if i<467050u{coastView[i]=packCoastValue(vec4f(0.),i,0.);}}
-fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}if i<172032u{return outerSurf[i-147456u];}
-
- if i>=466990u{let a=anchorGW(i-466990u);return vec4f(a.xy,a.z,bed(a.xy));}
- if i>=319534u{
-
- let k=i-319534u;let j=vec2i(i32(k%384u),i32(k/384u));let h=shore[k].y;
+ let k=i-cvShadeGW;let j=vec2i(i32(k%384u),i32(k/384u));let h=shore[k].y;
  if h<.002||h>2.5{return vec4f(1.);}
 
  let view=controls[2];let f=vec2f(controls[9].x,-controls[9].y);let to=gridB()-16.+(vec2f(j)+.5)/12.-view.xy;
@@ -1129,8 +1099,8 @@ fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}i
  let value=mix(mix(opGetGW(i0).zw,opGetGW(u32(base+rx)).zw,f.x),mix(opGetGW(u32(base+ry)).zw,opGetGW(u32(base+ry+rx)).zw,f.x),f.y);
  lights[a]=mix(1.,value.x,value.y*smoothstep(.002,.04,depthL)*(1.-smoothstep(1.3,2.5,depthL)));}
  return lights;}
- if i>=319488u{let g=groveB(i32(i-319488u));return vec4f(g,bed(g.xy));}
- let k=i-172032u;let pt=(vec2f(f32(k%384u),f32(k/384u))+.5)/12.-16.+gridB();let s=shore[k];
+ if i>=cvGroveGW{let g=groveB(i32(i-cvGroveGW));return vec4f(g,bed(g.xy));}
+ let k=i-cvSurfGW;let pt=(vec2f(f32(k%384u),f32(k/384u))+.5)/12.-16.+gridB();let s=shore[k];
  let axis=vec2i(0,1);let j=vec2i(i32(k%384u),i32(k/384u));
  let mid=lowerLevelGW(k);let tide=.25*cos(6.2831853*controls[1].x/96.)-.055;
 
@@ -1185,8 +1155,8 @@ fn viewShelfB(p:vec2f,base:f32)->vec4f{
  if reachB>0.{let srcB=spectrumB(p,controls[1].x);let dB=max(0.,srcB.x-base);oceanB=vec4f(dB,dB*srcB.yz,0.);if reachB>=1.{return oceanB;}}
  if p.y>17.{return vec4f(0.);}
  let uv=(p-vec2f(shelfOrigin()-63.75,-29.75))*2.;let j=vec2i(floor(uv));let f=fract(uv);let x=vec2i(1,0);
- let a=mix(coastView[147456u+shelfIndex(j)],coastView[147456u+shelfIndex(j+x)],f.x);
- let b=mix(coastView[147456u+shelfIndex(j+x.yx)],coastView[147456u+shelfIndex(j+1)],f.x);
+ let a=mix(coastView[cvShelfGW+shelfIndex(j)],coastView[cvShelfGW+shelfIndex(j+x)],f.x);
+ let b=mix(coastView[cvShelfGW+shelfIndex(j+x.yx)],coastView[cvShelfGW+shelfIndex(j+1)],f.x);
  let q=mix(a,b,f.y);let depth=max(0.,q.w+q.x-base)*smoothstep(.0,.033,q.x);
  return mix(vec4f(depth,q.yz*min(1.2,depth/max(.002,q.x)),0.),oceanB,reachB);}
 `

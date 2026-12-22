@@ -31,7 +31,8 @@ The resolution drops by itself, down to 60%, when frames arrive late, and the pi
 | `?sky=planet` | atmosphere-based sky and distance haze |
 | `?curve=1` | draw the curvature of a 63.6 km planet |
 | `?grid=small` | a smaller simulated water window, with thinner foam (low quality only) |
-| `?room=name` | share the beach with everyone else who opens the same name (see below) |
+| `?room=name` | share the beach with everyone else who opens the same name (see below); `?room` alone makes a private random name |
+| `?fresh=1` | start with an untouched beach instead of the saved one |
 | `?woodcraft=1` | unfinished tree chopping (F or Axe) and fire (G or Fire) |
 | `?props=1` | unfinished cloth, jelly and floating coconuts |
 | `?assets=generated` | make textures and plants on your device instead of downloading them (sand and sky look simpler) |
@@ -44,7 +45,7 @@ They combine, for example `?quality=sharp&stats`.
 
 ## Play together
 
-Open the page with `?room=some-long-name` on two or more devices. You see each other, and digging, building, reset, chopping and fire are shared. The sea runs on a shared clock and costs no bandwidth. Peers connect directly over WebRTC, found through public Nostr relays, so anyone who knows the name can join and see your network address.
+Open the page with `?room` and send the link it turns into (click the badge to copy it). You see each other, and digging, building, reset, chopping and fire are shared. The sea runs on a shared clock and costs no bandwidth. What you dig, cut and burn is kept in your browser and comes back when you reload. Peers connect directly over WebRTC, found through public Nostr relays, so anyone who knows the name can join and see your network address.
 
 To try it with two windows and a local relay, with `ws` installed in a wireweave checkout next to this folder:
 

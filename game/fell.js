@@ -1,32 +1,39 @@
-import {trees,readTrees,slide,aim,ground,placeLocal,toLocal,eachTriangle,LEAF_KINDS} from './walk.js'
-import {MATERIALS,materialOf} from './materials.js'
+import {trees,sand,aim,ground,placeLocal,toLocal,eachTriangle,LEAF_KINDS} from './walk.js'
+import {shoreTrees} from './groveData.js'
+import {MATERIALS} from './materials.js'
 import * as matter from './breakage.js'
-import {RECORDS,REC,RECS,EMIT,EMITTERS,CHIP,CHIPS,CHARS,LIGHTS,GRIDS,GRID_SLOTS,GRID_SIZE,TOTAL,AIR,breakShader} from './breakView.js'
-import {fireShader,AIR_CELLS} from './fireView.js'
-import {createBody,recentre,settle,pivot,stepBody,rotate,poseOf} from './tumble.js'
-import {strikeSound,breakSound,crashSound,crackleSound} from './breakSound.js'
+import {RECS,REC,EMIT,EMITTERS,CHIP,CHIPS,CHARS,LIGHTS,GRIDS,GRID_SLOTS,GRID_SIZE,TOTAL,SHADE,SHADES,BROKEN,BROKEN_MAX,breakShader} from './breakView.js'
+import {fireShader} from './fireView.js'
+import {plantsAround,sway,packPlaced,placedData} from './placement.js'
+import {createTimeline,keyOf,materialAt,WIND,HZ} from './world.js'
+import {cursorPoint} from './cursor.js'
+import {loadWorld,saveWorld,clearWorld} from './store.js'
+import {strikeSound,breakSound,crashSound,crackleSound,igniteSound} from './breakSound.js'
 
+export {WIND}
 export const fellData=new Float32Array(TOTAL*4)
 const words=new Uint32Array(fellData.buffer)
-export const fellBuffers={fellGW:fellData,fireGW:new Float32Array(AIR_CELLS*4)}
-export const fellTextures={flameView:{format:'rgba16float',size:.5}}
-export const fellState=new Map()
+export const fellBuffers={fellGW:fellData}
+export const fellTextures={flameView:{format:'rgba16float',size:.5},brokenView:{format:'rgba16float',size:1}}
 export const fellShader=breakShader+fireShader
-export const WIND={x:850,z:573,speed:600}
-const STRIKE_ENERGY=60,FIRE_STEP=.2,SMOKE_TAIL=4
+const STRIKE_ENERGY=60,IGNITE_REACH=9,STRIKE_REACH=3.4,DAB_SECONDS=.25,DAB_TICK=.0372,SETTLE=20,SAVE_EVERY=5,MODEL_PLANTS=27
 
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v))
-const keyOf=tree=>matter.hashInt(Math.round(tree.x*8),Math.round(tree.z*8))&0x7fffffff
-const materialAt=tree=>MATERIALS[materialOf(tree.variant)]
 const scaleOf=tree=>tree.size*1000
-const millimetres=(tree,p)=>[Math.round(p[0]*scaleOf(tree)),Math.round(p[1]*scaleOf(tree)),Math.round(p[2]*scaleOf(tree))]
+const millimetres=(tree,p)=>p.map(v=>Math.round(v*scaleOf(tree)))
 
-let gridsUsed=0,clock=0,version=1,ticks=0
+let gridsUsed=0,clock=0,version=1,seen=1
+let views=new Map()
 const chips=[]
+const geometries=new Map()
 const STILL={px:0,py:0,pz:0,q:[0,0,0,1],tx:0,ty:0,tz:0}
 
 function geometry(tree){
- const wood=[],all=[],stone=materialAt(tree).shape==='lump',k=scaleOf(tree)
+ const cache=tree.start+','+keyOf(tree)
+ let wood=geometries.get(cache)
+ if(wood)return wood
+ const all=[],stone=materialAt(tree).shape==='lump',k=scaleOf(tree)
+ wood=[]
  eachTriangle(tree.start,tree.end,null,(ax,ay,az,ux,uy,uz,vx,vy,vz,kind)=>{
   const leaf=LEAF_KINDS.has(kind)
   const t=[ax,ay,az,ax+ux,ay+uy,az+uz,ax+vx,ay+vy,az+vz].map(v=>Math.round(v*k))
@@ -35,18 +42,83 @@ function geometry(tree){
   if(!leaf&&(stone||kind!==10))wood.push(t)
  })
  wood.all=all
+ geometries.set(cache,wood)
  return wood
 }
 
-function entry(tree){
- const key=keyOf(tree)
- let state=fellState.get(key)
- if(state)return state
- if(fellState.size>=RECORDS)return null
- const inst=matter.createInstance(key,materialOf(tree.variant),geometry(tree))
- if(!inst.triangles.all.length)return null
- fellState.set(key,state={key,inst,record:fellState.size,motions:[null],bodies:[null],parts:null,grids:[],sent:[],fireSent:0,settle:0,tree})
- return state
+export const loaded=()=>{for(let k=0;k<MODEL_PLANTS;k++)if(!shoreTrees[k*4])return false;return true}
+const land={place:(x,z)=>plantsAround(x,z,shoreTrees),geometry}
+
+let timeline=createTimeline({land})
+let tier=0,store=null,dirty=false,sinceSave=0
+
+const localBus={
+ elapsed:0,serial:0,
+ time(){return this.elapsed},
+ emit(type,fields){return {author:0,seq:++this.serial,time:Math.round(this.elapsed*1000),type,yaw:0,tilt:0,power:0,...fields}},
+}
+let bus=localBus
+
+export function connect(next){bus=next}
+
+export function ingest(event,fresh=true){
+ if(event.type==='dig'||event.type==='reset'){sand.apply(event);return}
+ if((event.type==='damage'||event.type==='ignite')&&timeline.insert(event,fresh))dirty=true
+}
+
+export function replace(events){
+ sand.clear()
+ for(const event of events)if(event.type==='dig'||event.type==='reset')sand.apply(event)
+ timeline.replace(events.filter(event=>event.type==='damage'||event.type==='ignite'))
+ dirty=true
+}
+
+export function openWorld({name='',seed=0,quality=0,fresh=false}){
+ tier=quality
+ store=name
+ timeline=createTimeline({land,seed})
+ if(fresh&&name!==null)clearWorld(name)
+ const saved=name===null?null:loadWorld(name)
+ if(!saved)return null
+ localBus.elapsed=saved.clock
+ localBus.serial=saved.events.reduce((top,event)=>event.author?top:Math.max(top,event.seq),0)
+ for(const event of saved.events)ingest(event,false)
+ dirty=false
+ return saved
+}
+
+export function persist(){
+ if(store===null)return
+ const events=timeline.events()
+ if(events.length)saveWorld(store,{clock:bus.time(),saved:Date.now(),events})
+ dirty=false
+}
+
+function refreshTrees(view,seconds){
+ const world=timeline.world
+ trees.length=0
+ for(const tree of plantsAround(view.x,view.z,shoreTrees)){
+  const state=world.states.get(keyOf(tree))
+  sway(tree,seconds)
+  tree.y+=sand.height(tree.x,tree.z)
+  if(state){
+   const {inst}=state
+   if(inst.regions.length||inst.fire)tree.y=state.tree.y
+   if(inst.pieces.length>1||inst.fire?.burning){tree.bx=0;tree.bz=0}
+   if(inst.pieces.length>1||inst.regions.length){
+    const at=viewOf(state)
+    if(at.partsAt!==state.revision){at.partsAt=state.revision;at.parts=partsOf(state)}
+    tree.parts=at.parts
+   }
+  }
+  trees.push(tree)
+ }
+}
+
+function viewOf(state){
+ let found=views.get(state)
+ if(!found)views.set(state,found={grids:[],sent:[],fireSent:0,slot:-1,settle:SETTLE,revision:0,partsAt:0,parts:null})
+ return found
 }
 
 function partsOf(state){
@@ -69,115 +141,8 @@ function partsOf(state){
  })
 }
 
-function applyFalls(){
- for(const tree of trees){
-  const state=fellState.get(keyOf(tree))
-  if(!state){tree.parts=null;continue}
-  state.tree=tree
-  tree.parts=state.inst.pieces.length>1||state.inst.regions.length?state.parts??=partsOf(state):null
- }
-}
-
 export function eyeOf(view){return [view.x,ground(view.x,view.z)+1.55,view.z]}
 export function lookOf(view){return [Math.sin(view.yaw)*Math.cos(view.tilt),-Math.sin(view.tilt),-Math.cos(view.yaw)*Math.cos(view.tilt)]}
-
-function samplesOf(state,piece){
- const out=[]
- const push=(x,y,z)=>{if(matter.keeps(piece,[x,y,z]))out.push([x/1000,y/1000,z/1000])}
- for(const t of state.inst.triangles)for(let n=0;n<9;n+=3)push(t[n],t[n+1],t[n+2])
- for(const clip of piece.clips){
-  if(Math.abs(clip.n[1])<700)continue
-  for(const region of state.inst.regions){
-   const h=(clip.off-region.axis.a[1])/((region.axis.b[1]-region.axis.a[1])||1),r=region.radius*.9
-   const x=region.axis.a[0]+(region.axis.b[0]-region.axis.a[0])*h,z=region.axis.a[2]+(region.axis.b[2]-region.axis.a[2])*h,y=clip.off+clip.sgn*30
-   push(x+r,y,z);push(x-r,y,z);push(x,y,z+r);push(x,y,z-r)
-  }
- }
- return out
-}
-
-const underOf=state=>p=>{
- const size=state.tree.size,w=placeLocal(state.tree,[p[0]/size,p[1]/size,p[2]/size])
- return ground(w[0],w[2])-w[1]
-}
-
-function moveBody(state,index,body){
- const m=MATERIALS[state.inst.material]
- body.bounce=.08+m.brittle/1100
- body.grip=.55+m.fibrous/700
- body.sink=Math.min(.05,m.density/90000)
- state.bodies[index]=body
- state.motions[index]=poseOf(body,state.tree.size)
-}
-
-function launch(state,made){
- const {inst,tree}=state,size=tree.size,under_=underOf(state)
- const {under,over,clip}=made
- const parent=state.bodies[under]
- const n=clip.n.map(v=>v/1024),level=Math.hypot(n[0],n[2])
- const flat=Math.hypot(made.towards[0],made.towards[2])||1,dx=made.towards[0]/flat,dz=made.towards[2]/flat
- state.motions[over]=state.motions[over]??null
- state.parts=null
- if(parent){
-  for(const [index,sign] of [[under,-1],[over,1]]){
-   const points=samplesOf(state,inst.pieces[index])
-   if(!points.length)continue
-   const body=recentre(parent,points),away=rotate(body.q,n)
-   body.v=[body.v[0]+away[0]*sign*.8,body.v[1]+Math.abs(away[1])*.4+.7,body.v[2]+away[2]*sign*.8]
-   settle(body,under_)
-   for(const c of body.contacts)c.give=Math.min(c.give,.03)
-   moveBody(state,index,body)
-  }
-  return
- }
- const upright=inst.shape==='bole'&&Math.abs(clip.n[1])>700
- if(upright){
-  const points=samplesOf(state,inst.pieces[over])
-  if(!points.length)return
-  const body=createBody(points)
-  const region=inst.regions.find(r=>clip.off>=r.lo[1]&&clip.off<=r.lo[1]+r.cell[1]*r.dims[1])??inst.regions[0]
-  const radius=region.radius/1000,h=(clip.off-region.axis.a[1])/((region.axis.b[1]-region.axis.a[1])||1)
-  const cx=(region.axis.a[0]+(region.axis.b[0]-region.axis.a[0])*h)/1000,cz=(region.axis.a[2]+(region.axis.b[2]-region.axis.a[2])*h)/1000
-  const edge=[cx+dx*radius*.85,clip.off/1000,cz+dz*radius*.85]
-  settle(body,under_)
-  pivot(body,edge)
-  body.post={x:cx,z:cz,radius:radius*.9,top:edge[1]-.12}
-  body.w=[dz*.22,0,-dx*.22]
-  const arm=[body.x[0]-edge[0],body.x[1]-edge[1],body.x[2]-edge[2]]
-  body.v=[body.w[1]*arm[2]-body.w[2]*arm[1],body.w[2]*arm[0]-body.w[0]*arm[2],body.w[0]*arm[1]-body.w[1]*arm[0]]
-  moveBody(state,over,body)
-  return
- }
- const ax=level>.2?n[0]/level:1,az=level>.2?n[2]/level:0
- for(const [index,sign] of [[under,-1],[over,1]]){
-  if(index===under&&inst.pieces[index].anchored&&inst.shape==='bole')continue
-  const points=samplesOf(state,inst.pieces[index])
-  if(!points.length)continue
-  const body=createBody(points)
-  settle(body,under_)
-  const kick=inst.lying?.4:1.1
-  body.v=[ax*sign*kick,kick,az*sign*kick]
-  body.w=[az*sign*kick,0,-ax*sign*kick]
-  moveBody(state,index,body)
-  body.grip=.3
- }
-}
-
-function move(state,dt){
- let moving=false
- const under_=underOf(state)
- state.bodies.forEach((body,index)=>{
-  if(!body||body.asleep)return
-  const before=body.hit
-  body.hit=0
-  stepBody(body,dt,under_)
-  if(body.hit>1.6&&before<.5)crashSound(MATERIALS[state.inst.material])
-  state.motions[index]=poseOf(body,state.tree.size)
-  moving=true
- })
- if(moving)state.parts=null
- return moving
-}
 
 function spray(point,back,material,count){
  const floor=ground(point[0],point[2])
@@ -192,115 +157,78 @@ function spray(point,back,material,count){
  while(chips.length>CHIPS)chips.shift()
 }
 
+function perform({kind,state,result}){
+ const material=MATERIALS[state.inst.material]
+ if(kind==='crash'){crashSound(material);viewOf(state).hit=clock}
+ else if(kind==='ignite')igniteSound()
+ else if(kind==='break')breakSound(MATERIALS[state.inst.material])
+ else if(kind==='strike'){
+  const index=result.split?result.split.under:result.index
+  const where=result.point.map(v=>v/scaleOf(state.tree)),back=result.dir.map(v=>-v/1024)
+  const at=placeLocal(state.tree,where,{pose:state.motions[index]})
+  const from=placeLocal(state.tree,[where[0]+back[0],where[1]+back[1],where[2]+back[2]],{pose:state.motions[index]})
+  const away=[from[0]-at[0],from[1]-at[1],from[2]-at[2]],length=Math.hypot(...away)||1
+  spray(at,away.map(v=>v/length),MATERIALS[result.material],result.kind==='chip'?14:22)
+  strikeSound(MATERIALS[result.material])
+ }
+}
+
 export function aimStrike(origin,direction,energy=STRIKE_ENERGY){
- const hit=aim(origin,direction,3.4,kind=>!LEAF_KINDS.has(kind))
+ const hit=aim(origin,direction,STRIKE_REACH,kind=>!LEAF_KINDS.has(kind))
  if(!hit)return null
  const {tree}=hit,part={pose:hit.part?.pose??null}
  const a=toLocal(tree,origin,part),b=toLocal(tree,[origin[0]+direction[0],origin[1]+direction[1],origin[2]+direction[2]],part)
  const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],l=Math.hypot(...d)
  const [x,y,z]=millimetres(tree,hit.local)
- return matter.encodeStrike(keyOf(tree),{x,y,z,dx:Math.round(d[0]/l*1024),dy:Math.round(d[1]/l*1024),dz:Math.round(d[2]/l*1024),energy,tick:ticks&65535})
+ return matter.encodeStrike(keyOf(tree),{x,y,z,dx:Math.round(d[0]/l*1024),dy:Math.round(d[1]/l*1024),dz:Math.round(d[2]/l*1024),energy,tick:Math.floor(bus.time()*HZ)&65535})
 }
 
-export function applyStrike(bytes){
- const {body,event}=matter.decodeStrike(bytes)
- const tree=trees.find(t=>keyOf(t)===body)
- if(!tree)return false
- const state=entry(tree)
- if(!state)return false
- const result=matter.strike(state.inst,event,WIND)
- if(!result)return false
- const material=MATERIALS[result.material]
- state.settle=20
- state.parts=null
- const index=result.split?result.split.under:result.index
- const where=result.point.map(v=>v/scaleOf(tree)),back=result.dir.map(v=>-v/1024)
- const at=placeLocal(tree,where,{pose:state.motions[index]})
- const from=placeLocal(tree,[where[0]+back[0],where[1]+back[1],where[2]+back[2]],{pose:state.motions[index]})
- const away=[from[0]-at[0],from[1]-at[1],from[2]-at[2]],length=Math.hypot(...away)||1
- spray(at,away.map(v=>v/length),material,result.kind==='chip'?14:22)
- strikeSound(material)
- for(const made of result.splits??[])launch(state,made)
- if(result.split)breakSound(material)
- applyFalls()
- return result
+export function aimIgnite(origin,direction){
+ const hit=aim(origin,direction,IGNITE_REACH,kind=>kind!==10)
+ if(!hit||!materialAt(hit.tree).flammability)return null
+ const {tree,point}=hit
+ return matter.encodeStrike(keyOf(tree),{x:Math.round((point[0]-tree.x)*1000),y:Math.round(point[1]*1000),z:Math.round((point[2]-tree.z)*1000),dx:0,dy:0,dz:0,energy:0,tick:Math.floor(bus.time()*HZ)&65535})
 }
 
-export function strikeAt(origin,direction,energy){
- const bytes=aimStrike(origin,direction,energy)
- return bytes?applyStrike(bytes):false
-}
-
-export function chop(view){return strikeAt(eyeOf(view),lookOf(view))}
-
-function kindle(state){
- if(state.inst.fire)return state.inst.fire
- const {inst,tree}=state,k=scaleOf(tree)
- inst.fire=matter.createFire(inst,worldOf(state))
- return inst.fire
-}
-
-function worldOf(state){
- const {inst,tree}=state,k=scaleOf(tree)
- return p=>{
-  const index=Math.max(0,inst.pieces.findIndex(piece=>matter.keeps(piece,p)))
-  return placeLocal(tree,[p[0]/k,p[1]/k,p[2]/k],{pose:state.motions[index]})
- }
-}
-
-export function igniteAt(origin,direction){
- const hit=aim(origin,direction,9,kind=>kind!==10)
- if(!hit||!materialAt(hit.tree).flammability)return false
- const state=entry(hit.tree)
- if(!state)return false
- kindle(state)
- matter.heatCells(state.inst,hit.point.map(v=>Math.round(v*1000)),550,1500)
- state.settle=20
- applyFalls()
+function send(type,view,bytes){
+ if(!bytes)return false
+ const event=bus.emit(type,{x:Math.round(view.x*100)/100,z:Math.round(view.z*100)/100,yaw:view.yaw,tilt:view.tilt,bytes})
+ if(!event)return false
+ ingest(event)
  return true
 }
 
-export function ignite(view){return igniteAt(eyeOf(view),lookOf(view))}
+export const chop=view=>send('damage',view,aimStrike(eyeOf(view),lookOf(view)))
+export const ignite=view=>send('ignite',view,aimIgnite(eyeOf(view),lookOf(view)))
 
-let fireClock=0,sources=[],tail=0
+let dug=0,sign=0,cursor=null,wasReset=false
 
-function burn(){
- for(const state of fellState.values())if(state.inst.fire?.warm){
-  if(state.moved){matter.placeFire(state.inst.fire,worldOf(state));state.moved=false}
-  matter.stepFire(state.inst,WIND)
-  state.settle=20
+function dig(dt,tool,reset){
+ if(reset&&!wasReset){
+  dug=0
+  const event=bus.emit('reset',{x:0,z:0})
+  if(event)ingest(event)
  }
- sources=[]
- for(const state of fellState.values()){const before=sources.length;matter.emitters(state.inst,sources);for(let i=before;i<sources.length;i++)sources[i].state=state}
- if(!sources.length)return
- const heard=new Set()
- for(const other of trees){
-  if(!materialAt(other).flammability)continue
-  const known=fellState.get(keyOf(other))
-  for(const e of sources){
-   if(known===e.state)continue
-   const cx=e.x+WIND.x/1024*.9,cz=e.z+WIND.z/1024*.9
-   if(Math.abs(other.x-cx)>other.reach+1.2||Math.abs(other.z-cz)>other.reach+1.2)continue
-   const state=known??(fellState.size<RECORDS-6?entry(other):null)
-   if(!state)continue
-   kindle(state)
-   matter.radiate(state.inst,[Math.round(cx*1000),Math.round((e.y+.35)*1000),Math.round(cz*1000)],1300,Math.round(13*e.power))
-   heard.add(state)
-  }
+ wasReset=Boolean(reset)
+ const digging=tool.digging
+ if(dug>0&&(dug>=DAB_SECONDS||Math.sign(digging)!==sign)){
+  const event=bus.emit('dig',{...cursor,tilt:sign,power:Math.round(dug*100)})
+  if(event)ingest(event)
+  dug=0
  }
- if(ticks%5===0)for(const state of fellState.values()){
-  if(!state.inst.fire?.burning)continue
-  const made=matter.support(state.inst,WIND,ticks)
-  if(made){launch(state,made);breakSound(MATERIALS[state.inst.material]);applyFalls()}
+ if(digging){
+  sign=Math.sign(digging)
+  cursor=cursorPoint(tool,ground)
+  dug=Math.min(1,dug+Math.min(dt,DAB_TICK))
  }
 }
 
 function packGrid(state,n){
- const region=state.inst.regions[n]
- if(state.grids[n]===undefined){if(gridsUsed>=GRID_SLOTS)return null;state.grids[n]=gridsUsed++;state.sent[n]=0}
- const base=GRIDS+state.grids[n]*GRID_SIZE
- if(state.sent[n]!==region.version){
-  state.sent[n]=region.version
+ const region=state.inst.regions[n],at=viewOf(state)
+ if(at.grids[n]===undefined){if(gridsUsed>=GRID_SLOTS)return null;at.grids[n]=gridsUsed++;at.sent[n]=0}
+ const base=GRIDS+at.grids[n]*GRID_SIZE
+ if(at.sent[n]!==region.version){
+  at.sent[n]=region.version
   const {orig,carve}=region
   for(let i=0;i<matter.CELLS;i++)words[base*4+i]=(orig[i]+16000)|((carve[i]+16000)<<16)
   return {base,fresh:true}
@@ -329,6 +257,62 @@ function damaged(state,region){
 
 const colour=c=>[c[0]/255,c[1]/255,c[2]/255]
 
+function shapeOf(state,at){
+ const {inst}=state,key=inst.pieces.length+':'+inst.pieces.map(p=>p.clips.length).join()
+ if(at.shapeKey===key)return at.shapes
+ at.shapeKey=key
+ return at.shapes=inst.pieces.map(piece=>{
+  const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9],crown=[0,0,0],leaves=[]
+  for(const t of inst.triangles.all){
+   const mid=[(t[0]+t[3]+t[6])/3,(t[1]+t[4]+t[7])/3,(t[2]+t[5]+t[8])/3]
+   const loose=inst.pieces.length===1
+   if(!loose&&!matter.keeps(piece,mid))continue
+   for(let n=0;n<9;n+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],t[n+k]);hi[k]=Math.max(hi[k],t[n+k])}
+   if(t[9]){leaves.push(mid);for(let k=0;k<3;k++)crown[k]+=mid[k]}
+  }
+  if(lo[0]>hi[0])return null
+  const centre=crown.map(v=>v/Math.max(1,leaves.length))
+  const radius=leaves.reduce((r,p)=>Math.max(r,Math.hypot(p[0]-centre[0],p[1]-centre[1],p[2]-centre[2])),1)
+  return {lo,hi,leaves:leaves.length,centre,radius}
+ })
+}
+
+const WOBBLE=2.5
+
+function packBroken(list){
+ const entries=[],total=[[1e9,1e9,1e9],[-1e9,-1e9,-1e9]]
+ for(const {tree,state,at} of list){
+  const k=scaleOf(tree)
+  shapeOf(state,at).forEach((shape,index)=>{
+   if(!shape||entries.length>=BROKEN_MAX)return
+   const pose=state.motions[index],part={pose}
+   const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9]
+   for(let c=0;c<8;c++){
+    const corner=[0,1,2].map(n=>((c>>n)&1?shape.hi[n]+30:shape.lo[n]-30)/k)
+    const p=placeLocal(tree,corner,part)
+    for(let n=0;n<3;n++){lo[n]=Math.min(lo[n],p[n]);hi[n]=Math.max(hi[n],p[n])}
+   }
+   let bend=[0,0,0,0],crown=[0,0,0,1]
+   if(pose&&shape.leaves){
+    const middle=placeLocal(tree,shape.centre.map(v=>v/k),part),floor=ground(middle[0],middle[2])
+    const since=at.hit===undefined?WOBBLE:clock-at.hit
+    const sag=since<WOBBLE?.45*Math.exp(-2.2*since)*Math.sin(11*since):0
+    const lift=Math.max(0,floor-lo[1])+.4
+    const tip=clamp((2*Math.acos(Math.min(1,Math.abs(pose.q[3])))-.35)/1,0,1),droop=.62*tip
+    if(lo[1]<floor+.6||sag||droop){
+     bend=[floor,lift,sag,1+droop];lo[1]=Math.min(lo[1],floor-.1);crown=[...shape.centre.map(v=>v/1000),shape.radius/1000]
+     hi[1]+=lift;lo[1]-=Math.abs(sag);for(const n of [0,2]){lo[n]-=.3;hi[n]+=.3}
+    }
+   }else if(!pose){for(const n of [0,2]){lo[n]-=.02*tree.size+.05;hi[n]+=.02*tree.size+.05}}
+   for(let n=0;n<3;n++){total[0][n]=Math.min(total[0][n],lo[n]);total[1][n]=Math.max(total[1][n],hi[n])}
+   entries.push([...lo,tree.j,...hi,index,...bend,...crown])
+  })
+ }
+ fellData.set([entries.length,...total[0],...total[1],0],BROKEN*4)
+ entries.forEach((entry,n)=>fellData.set(entry,(BROKEN+2+4*n)*4))
+ return (2+4*entries.length)*4
+}
+
 function packRecord(state,uploads){
  const {inst,tree,record}=state,at=(RECS+record*REC)*4,m=MATERIALS[inst.material],k=scaleOf(tree)
  const set=(n,values)=>fellData.set(values,at+n*4)
@@ -350,8 +334,9 @@ function packRecord(state,uploads){
  if(inst.fire){
   const {y0,dy,axis:[ax,az],reach}=inst.fire
   set(19,[ax[0],az[0],y0,dy]);set(20,[ax[1],az[1],reach[0],reach[1]]);set(21,[ax[2],az[2],0,0])
-  if(state.fireSent!==inst.fire.version){
-   state.fireSent=inst.fire.version
+  const sent=viewOf(state)
+  if(sent.fireSent!==inst.fire.version){
+   sent.fireSent=inst.fire.version
    const base=(CHARS+256*record)*4
    const {char,heat,fuel}=inst.fire,[nx,ny]=matter.FIRE,around=[1,-1,nx*ny,-nx*ny,nx*ny+1,nx*ny-1,1-nx*ny,-1-nx*ny]
    for(let i=0;i<matter.FIRE_CELLS;i++){
@@ -369,51 +354,46 @@ function packRecord(state,uploads){
  })
 }
 
-const air={lo:[0,0,0],cell:.1,was:null,on:false}
-
-function packAir(eye){
- if(!sources.length){fellData.fill(0,4,8);fellData.set([...air.lo,tail>0?1:0],8);fellData.set([...air.lo,air.cell],4);return}
- let near=sources[0],best=1e18
- for(const e of sources){const d=(e.x-eye[0])**2+(e.z-eye[2])**2;if(d<best){best=d;near=e}}
- const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9]
- for(const e of sources){
-  if(Math.hypot(e.x-near.x,e.z-near.z)>4.5)continue
-  const p=[e.x,e.y,e.z]
-  for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]-e.radius);hi[k]=Math.max(hi[k],p[k]+e.radius)}
- }
- const gust=WIND.speed/1024
- const from=[lo[0]-.5,lo[1]-.3,lo[2]-.5],to=[hi[0]+.5+WIND.x/1024*gust*2.2,hi[1]+4.2,hi[2]+.5+WIND.z/1024*gust*2.2]
- const fits=air.on&&[0,1,2].every(k=>air.lo[k]<=lo[k]-.2&&air.lo[k]+AIR[k]*air.cell>=to[k]-.3)
- const want=Math.max(.045,...[0,1,2].map(k=>(to[k]-from[k])/AIR[k]))
- let prior=air.on?[...air.lo]:[1e6,1e6,1e6]
- if(!fits||want<air.cell*.6){
-  const cell=Math.pow(1.2,Math.ceil(Math.log(want)/Math.log(1.2)))
-  if(Math.abs(cell-air.cell)>1e-4)prior=[1e6,1e6,1e6]
-  air.cell=cell
-  air.lo=from.map(v=>Math.floor(v/cell)*cell)
-  air.on=true
- }
- fellData.set([...air.lo,air.cell],4)
- fellData.set([...prior,1],8)
+export function flickerAt(t){
+ const fast=Math.sin(t*7.3)*Math.sin(t*11.9+1.7),quick=Math.sin(t*17.1+.4)*Math.sin(t*4.7+.9),swell=.5+.5*Math.sin(t*1.31)*Math.sin(t*.83+2)
+ const sharp=Math.sign(fast)*Math.abs(fast)**.6*.7+quick*.3
+ return clamp((.9+.34*sharp)*(.78+.36*swell),.5,1.3)
 }
 
-function pack(view,dt){
+function packShade(lights){
+ const found=[]
+ for(const tree of trees){
+  if(tree.j>=134||found.length>=SHADES)continue
+  if(!lights.some(l=>Math.hypot(tree.x-l.x,tree.z-l.z)<6))continue
+  if(timeline.world.states.get(keyOf(tree))?.inst.pieces.length>1)continue
+  found.push([tree.x,tree.z,.035*tree.size,.8*tree.size])
+ }
+ fellData.fill(0,SHADE*4,(SHADE+SHADES)*4)
+ found.forEach((c,n)=>fellData.set(c,(SHADE+n)*4))
+}
+
+let last=''
+function pack(sources){
  const uploads=[]
  const slots=4*4
  fellData.fill(0,slots,RECS*4)
- let dynamic=false
+ let dynamic=false,settling=''
+ const broken=[]
  for(const tree of trees){
-  const state=fellState.get(keyOf(tree))
+  const state=timeline.world.states.get(keyOf(tree))
   if(!state||!(state.inst.regions.length||state.inst.fire))continue
-  state.tree=tree
-  if(state.slot!==tree.j){state.slot=tree.j;state.settle=20}
-  const flags=1+(state.inst.pieces.length>1?2:0)+(state.settle>0?4:0)+(state.inst.fire?.burning?8:0)+(state.inst.regions.length?16:0)+(state.inst.fire?.charred?32:0)
+  const at=viewOf(state)
+  if(at.slot!==tree.j){at.slot=tree.j;at.settle=SETTLE}
+  at.revision=state.revision
+  const shape=state.inst.pieces.length+':'+state.inst.regions.map(r=>r.version).join()+':'+state.motions.map(p=>p?[p.tx,p.ty,p.tz,...p.q].map(v=>Math.round(v*500)).join():'').join(';')+':'+(state.inst.fire?.charred?Math.floor(state.revision/8):0)
+  if(at.shadowKey!==shape){at.shadowKey=shape;at.settle=SETTLE}
+  const flags=1+(state.inst.pieces.length>1?2:0)+(at.settle>0?4:0)+(state.inst.fire?.burning?8:0)+(state.inst.regions.length?16:0)+(state.inst.fire?.charred?32:0)
   fellData.set([tree.x,tree.z,state.record+1,flags],(4+tree.j)*4)
-  if(state.settle>0){state.settle--;dynamic=true}
+  if(at.hit!==undefined&&clock-at.hit<WOBBLE)at.settle=Math.max(at.settle,1)
+  broken.push({tree,state,at})
+  if(at.settle>0){at.settle--;dynamic=true;settling+=state.key+':'+Math.floor(clock*15)+';'}
   packRecord(state,uploads)
  }
- const eye=eyeOf(view)
- packAir(eye)
  const sorted=sources.length>EMITTERS?[...sources].sort((a,b)=>b.power-a.power).slice(0,EMITTERS):sources
  sorted.forEach((e,n)=>fellData.set([e.x,e.y,e.z,e.radius,e.power,e.leaf,0,0],(EMIT+2*n)*4))
  const lights=[]
@@ -423,52 +403,62 @@ function pack(view,dt){
   if(light)light.power=Math.min(1.6,light.power+e.power*.35)
  }
  lights.forEach((l,n)=>fellData.set([l.x,l.y,l.z,l.power],(LIGHTS+n)*4))
+ packShade(lights)
+ const packed=packBroken(broken)
  while(chips.length&&clock-chips[0].born>7)chips.shift()
  chips.forEach((c,n)=>fellData.set([...c.at,c.born%600,...c.v,c.size,...c.color,c.land],(CHIP+3*n)*4))
- let sum=''
- for(const state of fellState.values())if(state.settle>0)sum+=state.key+':'+Math.floor(clock*15)+';'
- const now=sum+trees.length+':'+[...fellState.values()].map(s=>s.slot).join()
+ const now=settling+seen+':'+[...views.values()].map(at=>at.slot+'.'+at.revision).join()
  if(now!==last){last=now;version=version%1e6+1}
  fellData.set([version,sorted.length,clock%600,chips.length],0)
- fellData.set([WIND.x/1024*WIND.speed/1024*1.6,WIND.z/1024*WIND.speed/1024*1.6,lights.length,0],12)
+ fellData.set([WIND.x/1024*WIND.speed/1024*1.6,WIND.z/1024*WIND.speed/1024*1.6,lights.length,flickerAt(clock)],12)
  gpu.writeBuffer(fellData,0,(CHARS)*4)
  gpu.writeBuffer(fellData,LIGHTS*4,40)
+ gpu.writeBuffer(fellData,SHADE*4,SHADES*4)
+ gpu.writeBuffer(fellData,BROKEN*4,packed)
  for(const [offset,length] of uploads)gpu.writeBuffer(fellData,offset,length)
- return dynamic||sources.length>0||chips.length>0||tail>0
+ return dynamic||sources.length>0||chips.length>0
 }
 
-let last='',pending=false,since=99
-export function fellActive(){return trees.some(tree=>{const state=fellState.get(keyOf(tree));return Boolean(state&&(state.inst.regions.length||state.inst.fire))})}
+export function fellActive(){return trees.some(tree=>{const state=timeline.world.states.get(keyOf(tree));return Boolean(state&&(state.inst.regions.length||state.inst.fire))})}
 export function fellFrame(flags){
- if(!fellState.size)return
+ if(!timeline.world.states.size)return
  if(fellData[0]>0&&fellActive())flags.add('felled')
- if(air.on)flags.add('air')
 }
 
-export function refresh(read){
- if(pending)return
- pending=true
- read('treeBoxGW',584*16).then(bytes=>{readTrees(new Float32Array(bytes));applyFalls();pending=false},()=>{pending=false})
+const quantised=seconds=>{if(!tier)return seconds;const rate=tier===2?10:20;return Math.floor(seconds*rate)/rate}
+
+export function placeFrame(view,seconds){
+ if(!loaded())return false
+ refreshTrees(view,seconds)
+ packPlaced(trees,tier?quantised(seconds):null)
+ gpu.writeBuffer(placedData)
+ return true
 }
 
 let uploaded=false
-export function tickFell(dt,{read,chopNow,igniteNow,view}){
- if(++since>8){since=0;refresh(read)}
- if(!trees.length)return false
- clock+=dt;ticks++
- if(chopNow)chop(view)
- if(igniteNow)ignite(view)
- if(!fellState.size)return false
- for(const state of fellState.values())if(move(state,dt)){state.settle=20;state.moved=true}
- fireClock=Math.min(fireClock+dt,FIRE_STEP*3)
- while(fireClock>=FIRE_STEP){fireClock-=FIRE_STEP;burn()}
- if(sources.length)tail=SMOKE_TAIL;else{tail=Math.max(0,tail-dt);if(!tail)air.on=false}
- applyFalls()
- crackleSound(Math.min(1,sources.length/14))
- const had=fellData[0]>0&&uploaded,live=pack(view,dt)
+export function tickFell(dt,{view,tool={digging:0,time:0},reset=0,chopNow=false,igniteNow=false,sim={run:true}}){
+ localBus.elapsed+=dt
+ clock+=dt
+ const ready=loaded()
+ if(ready&&!trees.length)refreshTrees(view,tool.time)
+ dig(sim.run?dt:0,tool,reset)
+ if(chopNow&&ready)chop(view)
+ if(igniteNow&&ready)ignite(view)
+ if(ready)timeline.advance(Math.floor(bus.time()*HZ))
+ if(timeline.epoch!==seen){seen=timeline.epoch;views=new Map();gridsUsed=0}
+ for(const effect of timeline.drain())perform(effect)
+ placeFrame(view,tool.time)
+ sinceSave+=dt
+ if(sinceSave>SAVE_EVERY||dirty&&sinceSave>1){sinceSave=0;persist()}
+ const world=timeline.world
+ if(!world.states.size&&!uploaded)return false
+ const sources=world.sources()
+ crackleSound(Math.min(1,sources.length/14)*flickerAt(clock))
+ const had=fellData[0]>0&&uploaded,live=pack(sources)
  const wanted=live||had
  uploaded=live
  return wanted
 }
 
-export const fellHash=()=>matter.stateHash([...fellState.values()].map(s=>s.inst))
+export const fellHash=()=>timeline.world.hash()
+export const fellWorld=()=>timeline

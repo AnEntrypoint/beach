@@ -49,6 +49,8 @@ function mipmapper(device) {
   };
 }
 
+const STRIKE_FLAGS = ['fire', 'felled'];
+
 export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated, looks = [], later = [] }) {
   const timer = timed ? createTimer(device) : null;
   const presenter = createPresenter(device, canvasFormat);
@@ -359,5 +361,6 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     return Math.round(bytes);
   }
 
-  return { frame, resize, write, read, memory, features: [...device.features], timings: () => timer?.timings() ?? new Map() };
+  const armed = () => chosen.every((pass, slot) => !STRIKE_FLAGS.includes(pass.when) || Boolean(steps[slot]));
+  return { frame, resize, write, read, memory, armed, features: [...device.features], timings: () => timer?.timings() ?? new Map() };
 }

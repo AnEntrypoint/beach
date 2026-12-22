@@ -39,7 +39,7 @@ fn skyB(r:vec3f)->vec3f{
  let disk=vec3f(5.,4.6,3.)*smoothstep(.999965,.999983,mu);
  return mix(air,painted,.94*cloud)+SUN_TINT_GW*(.1*pow(mu,355.)+.5*pow(mu,4500.))+disk;}
 fn airGW(col:vec3f,r:vec3f,l:f32)->vec3f{
- if l<4.||coastView[1205434u].w<0.{return col;}
+ if l<4.||coastView[cvEyeGW].w<0.{return col;}
  let slice=sqrt(min(1.,l*.1/64.))*32.-1.;
  let u=(azimuthGW(r)*31.+.5)/32.;let row=clamp(slice,0.,31.)+.5;let near=saturate(slice+1.);
  let light=textureSampleLevel(atmAirGW,linearSampler,vec2f(u,row/64.),0.).rgb*near;

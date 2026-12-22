@@ -18,6 +18,7 @@ export function setBank(bank){hand[46]=bank}
 export function urgent(){return hand[12]!==0||hand[15]!==0}
 export function setSimDt(value){hand[45]=value}
 export function pose(){return {x,z,yaw,tilt}}
+export function tool(){return {u:hand[0],v:hand[1],digging:hand[2],aspect:hand[3],time:hand[4],x:hand[8],z:hand[9],yaw:hand[10],tilt:hand[11],size:hand[27],span:hand[29]}}
 export const buffers={
 
 pathChangeGW:()=>9072*4,dryBlocksGW:()=>29952*4,liveColsGW:()=>145152*4,
@@ -161,12 +162,11 @@ export const passes=[
 {shader:'plantRoots',target:'rootStock'},
 {shader:'shadowTestGW',count:768},
 {shader:'cacheWoodGW',count:393216},
-{shader:'cacheFelledGW',count:393216,when:'felled',replaces:'cacheWoodGW',late:true},
 {shader:'rememberWoodGW',count:1829},
 
+{shader:'cacheBrokenGW',count:393216,when:'felled',late:true},
+{shader:'traceBrokenGW',target:'brokenView',when:'felled',late:true},
 {shader:'traceGrove',target:'groveView'},
-{shader:'traceFelledGW',target:'groveView',when:'felled',replaces:'traceGrove',late:true},
-{shader:'stepFireGW',target:'fireGW',when:'air',sim:true},
 {shader:'traceFlameGW',target:'flameView',when:'fire'},
 {shader:'rememberBedGW',count:6144},
 {shader:'bedStampGW',count:1},

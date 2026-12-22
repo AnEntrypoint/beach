@@ -1,59 +1,18 @@
 import {shoreTrees} from './groveData.js'
-import {relief} from './terrain.js'
-import {rotate,unrotate} from './tumble.js'
+import {duneLine,bedHeight} from './ground.js'
+import {createSand} from './sand.js'
+import {placeLocal,toLocal} from './placement.js'
 
 const RADIUS=.22,KNEE=.28,EYE=1.55,STEP=.1
 export const WORLD={west:-500,east:500,south:-40,north:960}
+export {duneLine,placeLocal,toLocal}
 export const LEAF_KINDS=new Set([1,2,3,5,7,8])
 const SOLID=new Set([0,4,6,9,10,11,12])
 
-const smooth=(a,b,v)=>{const t=Math.min(1,Math.max(0,(v-a)/(b-a)));return t*t*(3-2*t)}
-export function duneLine(x){return 23.3+2.42*Math.sin(.182*x+.73)+1.46*Math.sin(.43*x-.3)}
-export function ground(x,y){
- const d=y+.98*Math.sin(.55*x)+1.1*Math.sin(.23*x+1),axis=-9.55+1.68*Math.sin(.146*x-.44)+.46*Math.sin(.31*x+.81),b=y-axis
- const bar=.205*smooth(-2.65,.16,b)*(1-smooth(.16,3.45,b))-.12*smooth(-5,-3.7,b)*(1-smooth(-3.7,-1,b))
- const beach=bar+.093*Math.min(24,Math.max(-22,d))+.21*smooth(1,6,d)*Math.sin(.95*x+.3*y)*Math.sin(y*.99)+.052*Math.sin(x*1.7+y)*Math.cos(.93*y)
- if(y<6.5)return beach
- const z=y-duneLine(x),ridge=smooth(-5.8,1.8,z)*(1-smooth(1.8,7.4,z))
- const basin=.09*Math.sin(.49*x+.47*y)+.058*Math.sin(.77*y-.79*x)+.026*Math.sin(x*1.41+.96*y)
- const sand=.8+.031*Math.min(23,Math.max(0,y-8))+basin+.085*Math.cos(1.33*y+.97*Math.sin(.54*x))
- const bank=ridge*(.92+.48*Math.sin(.31*x+.4)+.21*Math.cos(.79*x+.55*y))
- const jungle=smooth(1,16,z)*(1.7+.41*Math.sin(.27*x+.23*y)+.33*Math.cos(.53*y))
- const k=smooth(6.5,11.8,y)
- return beach+(sand+bank+jungle-beach)*k+relief(x,y)}
+export function ground(x,y){return bedHeight(x,y)+sand.height(x,y)}
 
+export const sand=createSand()
 export const trees=[]
-export function readTrees(data){
- trees.length=0
- for(let j=0;j<146;j++){
-  const at=(146+j)*4,pose=(292+j)*4,kind=(438+j)*4
-  const size=data[at+3],start=data[kind],end=data[kind+1]
-  if(!(size>0&&end>start))continue
-  trees.push({j,x:data[at],y:data[at+1],z:data[at+2],size,c:data[pose],s:data[pose+1],bx:data[pose+2],bz:data[pose+3],start,end,variant:data[kind+3],seed:data[kind+2],reach:data[j*4],parts:null})
- }
- return trees
-}
-
-export function placeLocal(tree,p,part){
- let [x,y,z]=p
- const f=part?.pose
- if(f){
-  const r=rotate(f.q,[x-f.px,y-f.py,z-f.pz])
-  x=f.px+r[0]+f.tx;y=f.py+r[1]+f.ty;z=f.pz+r[2]+f.tz
- }
- const hx=x*tree.c-z*tree.s,hz=x*tree.s+z*tree.c
- return [tree.x+tree.size*(hx+tree.bx*y),tree.y+tree.size*y,tree.z+tree.size*(hz+tree.bz*y)]
-}
-
-export function toLocal(tree,p,part){
- let x=(p[0]-tree.x)/tree.size,y=(p[1]-tree.y)/tree.size,z=(p[2]-tree.z)/tree.size
- const hx=x-tree.bx*y,hz=z-tree.bz*y
- x=hx*tree.c+hz*tree.s;z=-hx*tree.s+hz*tree.c
- const f=part?.pose
- if(!f)return [x,y,z]
- const r=unrotate(f.q,[x-f.tx-f.px,y-f.ty-f.py,z-f.tz-f.pz])
- return [f.px+r[0],f.py+r[1],f.pz+r[2]]
-}
 
 export function eachTriangle(start,end,hits,visit){
  const t=shoreTrees

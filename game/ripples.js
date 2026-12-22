@@ -80,6 +80,7 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  if strength>.025{
  let grains=vec2f(foamNoise(p*6.),foamNoise(p.yx*5.1+12.))-.5;
  drive+=mix(.24,1.,smoothstep(.12,.65,h))*(1.-.88*deepChop)*smoothstep(.025,.23,strength)*dot(dir,grains)*(1.08+2.78*min(1.,speed)+1.04*flow.z)*sin(t*16.+foamNoise(p*2.)*6.);}
+ drive+=softStirRippleGW(p);
  let shear=dot(keptFlowGW(flow.xy)-prev.zw,dir);
  let rate=(prev.y+tick*(lap*194.-prev.x*22.+drive+.24*clamp(shear,-1.,1.)))*exp(-tick*(2.3+.75*speed+5.*(1.-smoothstep(.03,.28,speed))*(1.-smoothstep(.18,.62,h))));
  let height=.012*tanh((prev.x+tick*rate)/.012)*smoothstep(.002,.023,h);
@@ -147,10 +148,10 @@ fn focusB(old:vec4f,i:u32,dt:f32,j:vec2i,k:i32,slope:vec2f)->vec4f{
  if infoGW.w<16.{return vec4f(slope,currentLight,1.);}
  let speedLens=(controls[7].w%1000.)*.01;
  let retention=exp(-min(.08,dt)*5.2*pace*speedLens/max(.001,1.-speedLens));
- let lastLens=coastView[615594u+i];
+ let lastLens=coastView[cvLensGW+i];
  let validLens=past.w>0. && abs(lastLens.w-controls[1].x)<.06*pace&&lastLens.w>0.;
  let instantLens=vec3f(slope,currentLight);
- coastView[615594u+i]=vec4f(mix(instantLens,select(instantLens,lastLens.xyz,validLens),retention),controls[1].x);
+ coastView[cvLensGW+i]=vec4f(mix(instantLens,select(instantLens,lastLens.xyz,validLens),retention),controls[1].x);
  return vec4f(slope,currentLight,1.);}
 
 `

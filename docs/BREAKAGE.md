@@ -12,7 +12,7 @@ Opt in with `?woodcraft=1`. Off by default. One material table drives chopping, 
 | `game/fell.js` | aiming, events in, launching pieces, spread between plants, upload | host glue |
 | `game/tumble.js` | rigid bodies for broken pieces: hinge, stump, ground impulses, sleep | host physics (Avian in bevy) |
 | `game/breakView.js` | fracture surfaces, interior shading, char | cosmetic WGSL |
-| `game/fireView.js` | flame and smoke volume, embers, chips | cosmetic WGSL |
+| `game/fireView.js` | analytic flames, embers, soot, sparks, smoke, coals, firelight, chips | cosmetic WGSL |
 | `game/breakSound.js` | generated strike, break, crash and crackle sounds | cosmetic |
 | `tests/breakage.test.mjs`, `tests/tumble.test.mjs` | two runs of one event list give one hash; a felled trunk comes to rest (`node --test`) | test |
 
@@ -42,19 +42,19 @@ Each plant gets an 8 x 16 x 8 fire grid that follows its stem (a curve fitted th
 
 Burn times are set for play: a lit palm cell is visibly black after about half a minute, and a palm falls after a little over two minutes.
 
-The picture is separate: a 48 x 64 x 48 GPU volume advects temperature and soot with buoyancy, wind and noise, fed by the burning blocks. It is ray marched with curl displacement and two bands of rising noise that cut it into tongues. Char dims the fire light it reflects, so burnt wood reads black next to the flames.
+The picture is separate and has no simulation: `traceFlameGW` draws, from the burning blocks and their clusters, leaning tapering flame tongues torn by rising noise, velocity-stretched embers with their own heat, dark spinning soot flakes, spark bursts, smoke puffs that start fire-lit and fade to pale grey, coals, a halo and a warm ground light that trunks shadow. One flicker clock (`flickerAt` in `fell.js`) drives flames, embers, light and crackle. `docs/FIRE_REFERENCE.md` was used as inspiration. A ray-marched volume was compared in frame sequences and dropped: it merged the flames into one bright wall and cost a simulation pass.
 
 ## Broken pieces
 
-Each piece is a rigid body over points from its own mesh. A felled trunk turns about a hinge at the edge of the break until it has tipped about 34 degrees, then lets go; the stump pushes it away, the sand stops it with friction and a little bounce, and it sleeps when still. Rock and bucked halves are kicked apart. Buried parts of a boulder keep their starting depth. Pieces do not collide with each other or with other plants. In bevy these become Avian bodies; this file is not part of the authoritative core.
+Each piece is a rigid body over points from its own mesh. A felled trunk turns about a hinge at the edge of the break until it has tipped about 34 degrees, then lets go; the stump pushes it away, the sand stops it with friction and a little bounce, and it sleeps when still. Rock and bucked halves are kicked apart. Buried parts of a boulder keep their starting depth. Pieces collide as capsules with each other, with standing plants (soft stalks excepted) and with rocks, so a trunk can rest leaning on a neighbour. A fallen crown bends its fronds: the trace moves leaf vertices so they droop, stop at the sand and spring once after landing. In bevy these become Avian bodies; this file is not part of the authoritative core.
 
 ## Authoritative and cosmetic
 
 | Authoritative | Cosmetic |
 |---|---|
-| material table, strike events, grid, cracks, split planes, fire grid | surface displacement and shading, chips, flame and smoke volume, embers, light, sound |
+| material table, strike events, grid, cracks, split planes, fire grid | surface displacement and shading, chips, flames, smoke, embers, light, frond bending, sound |
 
-A strike is 16 bytes: body id u32, point 3 x i16 mm, direction 3 x i8, energy u8, tick u16. The beach applies every strike through this encoding (`aimStrike` then `applyStrike`). A lost or late event only needs resending; damage is a pure function of the ordered event list for one body.
+A strike is 16 bytes: body id u32, point 3 x i16 mm, direction 3 x i8, energy u8, tick u16. The beach applies every strike through this encoding (`aimStrike`, then `world.apply` in `game/world.js`). A lost or late event only needs resending; damage is a pure function of the ordered event list for one body.
 
 Bodies in motion should not be lockstep: in the bevy game the host simulates them with Avian and sends state, as `docs/PORTING.md` class B. The split event carries what a client needs to build the same two colliders.
 
@@ -63,38 +63,36 @@ Bodies in motion should not be lockstep: in the bevy game the host simulates the
 - The source triangles are floats quantised to millimetres. They come from a generator that uses float maths. A port must ship or generate the integer mesh identically.
 - `spans` uses float division, and square roots go through `Math.sqrt`. Both are IEEE exact on one build; a Rust port must do the same operations in the same order, or switch to integer versions.
 - Fire cell world positions are derived from float transforms and from the falling pose.
-- Spread between plants depends on the order of the plant list and on the cap of 24 damaged or heated plants. It needs a sorted id order and a rule for the cap.
+- Spread between plants goes in sorted id order; the cap of 24 damaged or heated plants is first come, first kept, in that order.
 - Falling poses are floats and decide where later fire and strikes land on a fallen piece. A network game must send the pose with the split, as class B state.
 - Wind is a constant. It should come from the shared wind field.
 - Late join: replay the event list, or send grids (110 KB raw per grid, mostly unchanged cells; compression not measured).
 
 ## Cost
 
-Calm scene: no extra passes run. `cacheFelledGW`, `traceFelledGW` and the flame passes replace or join the normal ones only while something is damaged or burning. The plain grove shaders differ from before this work only in two one-line checks.
+Calm scene: no extra passes run. While something is damaged or burning, `traceBrokenGW` and `cacheBrokenGW` trace only the damaged plants (their own list of piece boxes, then each plant's hierarchy, skipping nodes cut away by the piece planes) and `traceGrove` skips them and starts at their depth. Until those two pipelines have run once, damaged plants keep their undamaged look.
 
 Measured on an RTX 3060 Laptop through Dawn, 960 x 540, tier 1, with other GPU jobs running on the machine, so treat every figure as an upper bound:
 
 | What | Figure |
 |---|---|
-| `traceFelledGW`, one notched trunk / felled tree close up | 6.6 / 13 ms |
-| `cacheFelledGW` | 1.7 to 6.3 ms |
-| flame trace, fire volume step | 1.4 ms, 1 ms |
-| cold shader compile, driver cache off: `traceFelledGW`, `cacheFelledGW` | 11.4 s, 1.7 s (18.1 and 2.8 before merging the probe loops) |
+| `traceBrokenGW`, one notched trunk / felled tree close up (frond bending on) | 2.7 / 5.7 ms |
+| `cacheBrokenGW` | 0.3 to 0.7 ms |
+| flame pass, two bushes burning | 1.6 ms |
+| cold shader compile of the damaged-plant passes | not measured since the split |
 | strike, CPU, median on a synthetic palm (measured before the latest rule changes) | under 1 ms |
-| memory | 0.9 MB breakage buffer, 4.7 MB fire volume |
+| memory | 1.0 MB breakage buffer, one full-size rgba16float depth and colour texture |
 
-The first strike on a body voxelises its mesh and can hitch for tens of milliseconds. `traceFelledGW` is still too expensive for phones.
+The first strike on a body voxelises its mesh and can hitch for tens of milliseconds. A felled tree close up is still too expensive for phones.
 
 ## Unproven or naive
 
 - No browser or phone run. Verified only through Dawn headless. Sounds were never listened to.
-- The felled shaders still compile in the background after start. A blow struck in the first seconds of a cold visit changes state at once but shows late.
-- Notch faces are still blotchy and read flatter than cut wood. Ends of the blade look square on a fallen log.
-- Flames have tongues but stay soft, and the volume covers one cluster near the viewer.
-- Burnt trunks show orange ember specks that look painted on.
-- Driftwood cut ends are barely visible at normal distance.
+- The damaged-plant and flame shaders compile in the background after start; Axe and Fire stay dimmed until they are ready.
+- Notch faces are flat-lit compared with real cut wood when seen straight on; facets are shading, not geometry.
+- Flame tongues are thin against a bright sky, and firelight on sand is faint in daylight.
 - Rock breaks on two planes into three parts at most. There is no shatter into many small fragments, and a thin middle slab can result.
-- Pieces pass through each other and through other plants. Crowns are not soft: fronds do not bend on landing.
+- Capsule collision is coarse: leaves and spreading branches are not solid, and a sleeping piece does not wake when its support leaves.
 - Crowns have no structure: branches do not break on their own.
 - Walking collision ignores notch detail below triangle size.
 
@@ -108,7 +106,6 @@ No source found for making conchoidal surfaces; the ripple function here is our 
 
 ## Next steps that cross areas
 
-1. `net/room.js` calls `fell.chop(view)` with the receiver's own trees. Send `aimStrike` bytes and call `applyStrike` instead, so peers do not re-aim.
-2. `bough.js` traces damaged plants inside the full grove traversal. A separate pass for the few damaged instances, with their own small hierarchy and a distance field for cut faces, would remove most of the `traceFelledGW` cost and keep the grove shader simple.
-3. One shared wind and tick from the world code for fire and support.
-4. Integer mesh source for plants and rocks, shared by walking, breaking and rendering.
+1. Order the damaged-plant hierarchy front to back; it is the main cost left in the felled close-up.
+2. One shared wind from the world code for fire and support.
+3. Integer mesh source for plants and rocks, shared by walking, breaking and rendering.

@@ -4,7 +4,7 @@ import './tide.js'
 
 export const MAX_FIGURES=11,FIGURE_STRIDE=3
 export const figureData=new Float32Array((1+MAX_FIGURES*FIGURE_STRIDE)*4)
-export const buffers={figureGW:figureData,netToolGW:()=>16}
+export const buffers={figureGW:figureData}
 
 export const options={room:{shader:`
 fn netIdleGW()->bool{return controls[12].x<.5;}
@@ -15,15 +15,12 @@ fn netSandGW(p:vec2f,sand:f32)->f32{var out_=sand;
 `}}
 
 export const figurePasses=light=>[
- {sim:true,shader:'netCursorGW',count:1},
  ...(light?[{shader:'figurePocketGW',target:'surface',when:'peers',blend:true}]:[
   {shader:'figurePocketGW',target:'surface',when:'peers',blend:true,standIn:true},
   {shader:'figureWideGW',target:'surface',when:'peers',blend:true,late:true}])]
 
 export const shader=`
 var<storage,read> figureGW:array<vec4f>;
-var<storage,read_write> netToolGW:array<vec4f>;
-fn netCursorGW(i:u32){if i==0u{netToolGW[0]=alignedshore[147456u];}}
 fn figLimbGW(p:vec3f,a:vec3f,b:vec3f,ra:f32,rb:f32)->f32{let pa=p-a;let ba=b-a;let h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h)-mix(ra,rb,h);}
 fn figJoinGW(a:f32,b:f32,k:f32)->f32{let h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 fn figPickGW(best:vec2f,d:f32,kind:f32)->vec2f{if d<best.x{return vec2f(d,kind);}return best;}

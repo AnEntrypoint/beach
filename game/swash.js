@@ -347,7 +347,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let remaining=liveB+caps-burst;
  let change=remaining-(prev.y+residue);
  let rate=clamp(change/max(.0001,tick)/(.012+remaining),-5.,5.);
- return vec4f(wet*(air-rise)*releaseB,liveB,caps-burst,mix(prev.w,rate,1.-exp(-tick*19.)));}
+ return vec4f(wet*(air-rise)*releaseB,liveB+softStirFoamGW((vec2f(j)+.5)/12.-16.+gridB())*tick*.45,caps-burst,mix(prev.w,rate,1.-exp(-tick*19.)));}
 
 fn scrollStrand(old:vec4f,i:u32,dt:f32)->vec4f{
  return oldPatchGW(i,vec2i(round((gridB()-shore[147458u].xy)*12.)));}
@@ -419,6 +419,6 @@ fn openStrand(i:u32){if i<147456u{alignedfizz[294912u+i]=openStrandValue(vec4f(0
 fn openStrandValue(old:vec4f,i:u32,dt:f32)->vec4f{return transportPatchGW(i,0);}
 fn boundStrand(i:u32){if i<147456u{drawnSeaGW[i]=boundStrandValue(vec4f(0.),i,0.);}}
 fn boundStrandValue(old:vec4f,i:u32,dt:f32)->vec4f{return transportPatchGW(i,1);}
-fn closeStrand(i:u32){if i<147456u{strandSmooth[i]=movePatchB(i,2);coastView[467050u+i]=boilNow[i];}}
+fn closeStrand(i:u32){if i<147456u{strandSmooth[i]=movePatchB(i,2);coastView[cvBoilGW+i]=boilNow[i];}}
 
 `

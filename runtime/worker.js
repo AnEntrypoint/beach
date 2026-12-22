@@ -24,7 +24,7 @@ const handlers = {
     const now = performance.now();
     const timings = now - reported > REPORT_EVERY ? renderer.timings() : null;
     if (timings) reported = now;
-    postMessage({ type: 'drawn', timings });
+    postMessage({ type: 'drawn', timings, armed: renderer.armed() });
   },
   write({ name, offset, bytes }) {
     renderer.write(name, offset, bytes);

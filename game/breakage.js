@@ -167,7 +167,7 @@ function carveShape(region,centre,reach,shape){
  for(let k=k0;k<=k1;k++)for(let j=j0;j<=j1;j++){
   const y=Math.round(lo[1]+(j+.5)*cell[1]),ox=slid(region,y,0),oz=slid(region,y,1),z=Math.round(lo[2]+(k+.5)*cell[2])+oz
   for(let i=i0;i<=i1;i++){
-   const at=i+nx*(j+ny*k),d=clamp(Math.round(shape(Math.round(lo[0]+(i+.5)*cell[0])+ox,y,z)),EMPTY,900)
+   const at=i+nx*(j+ny*k),d=clamp(Math.round(shape(Math.round(lo[0]+(i+.5)*cell[0])+ox,y,z,carve[at])),EMPTY,900)
    if(d<=carve[at])continue
    if(d>0&&carve[at]<=0&&orig[at]>0)removed++
    carve[at]=d
@@ -305,6 +305,8 @@ function regionFor(inst,point,isLump){
  return made
 }
 
+const RIPPLE_WIDE=7,RIPPLE_FINE=3,RIPPLE_DEEP=8
+
 function ripple(x,y,z,size,seed){
  const i=Math.floor(x/size),j=Math.floor(y/size),k=Math.floor(z/size),u=Math.trunc((x-i*size)*256/size),v=Math.trunc((y-j*size)*256/size),w=Math.trunc((z-k*size)*256/size)
  const at=(a,b,c)=>(hashInt(i+a,j+b,Math.imul(k+c,31)+seed)&255)-128
@@ -323,12 +325,15 @@ function hew(inst,m,index,hit,dir,power,tick){
  const down=inst.lying||!inst.pieces[index].anchored,mouth=down?Math.min(70,12+notch.count*6):Math.min(150,18+notch.count*13),half=100+hashInt(inst.key,inst.strikes,7)%45,tip=depth+6,seed=hashInt(inst.key,inst.strikes)&4095
  const tilt=hashInt(inst.key,inst.strikes,tick)%141-70+(notch.count%2?-25:25)
  const sx=hit[0],sy=Math.round((hit[1]+notch.y*3)/4),sz=hit[2]
- const removed=carveAll(inst,[sx,sy,sz],Math.max(mouth,half*2,tip)+90,(x,y,z)=>{
+ const removed=carveAll(inst,[sx,sy,sz],Math.max(mouth,half*2,tip)+90,(x,y,z,held)=>{
   const rx=x-sx,ry=y-sy,rz=z-sz
   const s=along(dir,rx,ry,rz),a=along(up,rx,ry,rz),b=along(edge,rx,ry,rz)
   const reach=tip-Math.trunc(tip*Math.min(b*b,half*half)/(half*half*2))
-  const open=Math.trunc(mouth*Math.max(0,reach-s)/tip)+9+(ripple(x,y,z,48,seed)>>4)+(ripple(x,y>>2,z,17,seed+1)>>5)
-  return Math.min(open-Math.abs(a-Math.trunc(s*tilt/1024)-Math.trunc(b*(tilt>>1)/1024)),half-Math.abs(b)+Math.min(0,(reach-s)>>1),reach-s+(ripple(x,y>>2,z,22,seed+2)>>4))
+  const flank=Math.trunc(mouth*Math.max(0,reach-s)/tip)+9-Math.abs(a-Math.trunc(s*tilt/1024)-Math.trunc(b*(tilt>>1)/1024)),side=half-Math.abs(b)+Math.min(0,(reach-s)>>1)
+  const bound=Math.min(flank+RIPPLE_WIDE+RIPPLE_FINE,side,reach-s+RIPPLE_WIDE)
+  if(bound<=held)return bound
+  const rough=Math.min(flank+(ripple(x,y,z,48,seed)>>4)+(ripple(x,y>>2,z,17,seed+1)>>5),side)
+  return rough<=reach-s-RIPPLE_DEEP?rough:Math.min(rough,reach-s+(ripple(x,y>>2,z,22,seed+2)>>4))
  })
  const grain=inst.lying===1?[1024,0,0]:inst.lying===2?[0,0,1024]:inst.pieces[index].anchored?null:[0,1024,0]
  if(grain&&Math.abs(along(grain,dir[0],dir[1],dir[2]))<600)return {removed,cleave:{n:grain,advance:Math.round(depth*48/m.along)+4,kind:SPLINTER}}

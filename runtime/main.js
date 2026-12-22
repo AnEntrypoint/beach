@@ -1,7 +1,7 @@
 import { createRenderer, asset } from './renderer.js';
 import { connectWorker } from './remote.js';
 import { gpuApi } from './api.js';
-import { readOptions } from './options.js';
+import { readOptions, claimRoom } from './options.js';
 import { createPacer, createSimClock } from './clock.js';
 import { context as audio } from './sound.js';
 import { pointer, pointers, view, createControls, createBoxes, watchPointer, thumbStick, releaseLockWhenFree } from './input.js';
@@ -15,8 +15,17 @@ const MODULES = ['front', 'tide', 'swash', 'ripples', 'arrival', 'breakers', 'be
 const screen = document.getElementById('screen');
 const notice = document.getElementById('notice');
 const say = text => { notice.textContent = text; notice.hidden = !text; };
+claimRoom(location, history);
 const options = readOptions(location.search);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('../sw.js', import.meta.url));
+
+const seedOf = text => [...text].reduce((h, c) => Math.imul(h ^ c.codePointAt(0), 0x01000193) >>> 0, 0x811c9dc5);
+
+function benchPose(route, frame) {
+  const s = frame / 30;
+  const headway = Math.min(5.4, Math.max(0, (s - 1) * 3)) + Math.min(8, Math.max(0, (s - 8) * 3));
+  return route === 2 ? { x: 0, z: 6 + Math.min(12, Math.max(0, 2 * (s - 2))) } : { x: -0.17 * headway, z: 6 - headway };
+}
 
 async function start() {
   say('Waking the graphics card…');
@@ -52,7 +61,10 @@ async function start() {
   const names = options.room ? [...MODULES, 'figures'] : MODULES;
   const [front, ...rest] = await Promise.all(names.map(name => import('../game/' + name + '.js')));
   const fell = await import('../game/fell.js');
-  const { tickFell, fellFrame } = fell;
+  const { tickFell, fellFrame, placeFrame } = fell;
+  const persistent = !options.bench && (options.woodcraft || options.room);
+  fell.openWorld({ name: persistent && !options.room ? '' : null, seed: options.room ? seedOf(options.room) : 0, quality: options.tier, fresh: options.fresh });
+  if (persistent) addEventListener('pagehide', fell.persist);
   const light = pointer.touch || options.fast;
   const [phone, wide] = await Promise.all(['phoneFrame', 'wideFrame'].map(name => import('../game/' + name + '.js')));
   const standIn = phone.passes.map(pass => ({ ...pass, standIn: true }));
@@ -70,7 +82,7 @@ async function start() {
     eager: options.bench !== null,
     generated: options.generated,
     looks: options.looks,
-    later: options.woodcraft || options.room ? [] : ['fire', 'felled', 'air'],
+    later: options.woodcraft || options.room ? [] : ['fire', 'felled'],
     progress: (done, total) => say('Building the tide… ' + done + ' of ' + total),
     lost: message => say('The graphics device was lost. Reload the page. ' + message),
   };
@@ -78,9 +90,8 @@ async function start() {
   const machine = remote ? await remote(config) : await createRenderer(config);
   front.setTier(options.tier, options.windowed);
   const woodcraft = options.woodcraft ? createWoodcraft(boxes, input.controls) : { wishes: () => ({}) };
-  const read = (name, length) => machine.read(name, length);
   globalThis.gpu = gpuApi(modules, machine);
-  const room = options.room ? (await import('../net/room.js')).joinRoom({ name: options.room, relay: options.relay, front, fell, read }) : null;
+  const room = options.room ? (await import('../net/room.js')).joinRoom({ name: options.room, relay: options.relay, front, fell, fresh: options.fresh }) : null;
   if (room) globalThis.beachRoom = room.api;
   for (const handler of listeners.gpu) handler();
 
@@ -117,9 +128,9 @@ async function start() {
     if (sim.run) front.setBank(++ticks % 2 ? 147456 : 0);
     room?.before(sim);
     front.step(dt);
-    const wishes = woodcraft.wishes();
-    room?.strike(wishes, front.pose());
-    const burning = !bench && tickFell(dt, { read, view: front.pose(), ...wishes });
+    const wishes = woodcraft.wishes(!machine.armed || machine.armed());
+    if (bench) placeFrame(benchPose(bench.route, frames), 4 + frames / 30);
+    const burning = !bench && tickFell(dt, { view: front.pose(), tool: front.tool(), reset: front.netState().reset, sim, ...wishes });
     releaseLockWhenFree();
     for (const handler of listeners.frame) handler(now / 1000, dt);
     flags.clear();

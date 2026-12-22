@@ -1,4 +1,6 @@
-export const buffers={softGW:()=>6800*16,softArgsGW:()=>64,softLayerGW:(stride,{small})=>(1616+(small?1<<20:1<<21))*16}
+import './softSound.js'
+export const heard=new Float32Array(48)
+export const buffers={softGW:()=>10900*16,softArgsGW:()=>96,softHearGW:heard,softStirGW:()=>8*16,softLayerGW:(stride,{small})=>(1616+(small?1<<20:1<<21))*16}
 export const textures={}
 export const shader=`
 const softCW=40u;const softCH=24u;const softCN=960u;const softJS=7u;const softJN=343u;
@@ -7,20 +9,42 @@ const softJP=4864u;const softJV=5207u;const softJQ=5550u;const softJU=5893u;cons
 const softCB=6579u;const softJB=6731u;
 const softMapA=16u;const softMapB=1040u;const softPixAt=1616u;
 const softRestX=vec2f(.04,.04);
-const softRailX=-3.4;const softRailZ=7.06;const softRailHalf=.6;
-const softGather=.84;const softNutR=.11;const softJellyHalf=.21;const softJellyRound=.38;
+const softRailX=-3.85;const softRailZ=6.75;const softRailHalf=.6;
+const softRackN=vec2f(.878,-.479);const softRackA=vec2f(.479,.878);const softFold=17u;
+const softStumpAt=vec2f(-3.,5.62);const softStumpLow=.3;const softStumpTop=.255;const softStumpH=.22;
+const softGather=.84;const softNutR=.11;const softSit=.8;const softJellyHalf=.19;const softJellyTall=.145;
+const softTop=9800u;const softCK=6800u;const softCX=8720u;const softST=9700u;const softThick=.036;
 const softQuiet=40.;
 
 var<storage,read_write> softGW:array<vec4f>;
 var<storage,read_write> softArgsGW:array<u32>;
 var<storage,read_write> softLayerGW:array<vec4u>;
+var<storage,read_write> softHearGW:array<vec4f>;
+var<storage,read_write> softStirGW:array<vec4f>;
+fn softStirRippleGW(p:vec2f)->f32{return 0.;}
+fn softStirKickGW(p:vec2f,a:vec4f,dt:f32)->vec4f{return a;}
+fn softStirWakeGW(p:vec2f)->f32{return 0.;}
+fn softStirFoamGW(p:vec2f)->f32{return 0.;}
 
-fn softOnGW()->bool{return softCapableGW()&&controls[10].x==0.;}
+fn softPropsGW()->bool{return false;}
+fn softOnGW()->bool{return softPropsGW()&&softCapableGW()&&controls[10].x==0.;}
 fn softDtGW()->f32{return clamp(select(controls[7].z,1./30.,controls[10].x>0.),.001,.0372);}
 fn softHeldGW()->bool{return softGW[0].y>0.;}
-fn softRailTopGW()->f32{return bed(vec2f(softRailX,softRailZ))+.86;}
-fn softRailEndGW(k:u32)->vec3f{return vec3f(softRailX,softRailTopGW(),softRailZ+select(-softRailHalf,softRailHalf,k==1u));}
-fn softPostFootGW(k:u32)->vec3f{let z=softRailZ+select(-softRailHalf,softRailHalf,k==1u);return vec3f(softRailX,bed(vec2f(softRailX,z))-.15,z);}
+fn softRailTopGW()->f32{return bed(vec2f(softRailX,softRailZ))+.8;}
+fn softRackXZ(x:f32,z:f32)->vec2f{return vec2f(softRailX,softRailZ)+softRackN*x+softRackA*z;}
+fn softRackWorldGW(x:f32,y:f32,z:f32)->vec3f{let p=softRackXZ(x,z);return vec3f(p.x,y,p.y);}
+fn softRackLocalGW(p:vec3f)->vec3f{let d=p.xz-vec2f(softRailX,softRailZ);return vec3f(dot(d,softRackN),p.y,dot(d,softRackA));}
+fn softRailEndGW(k:u32)->vec3f{return softRackWorldGW(0.,softRailTopGW(),select(-softRailHalf,softRailHalf,k==1u));}
+fn softPostFootGW(k:u32)->vec3f{let s=select(-1.,1.,k==1u);let p=softRackXZ(select(.05,-.03,k==1u),s*(softRailHalf+select(.045,.02,k==1u)));return vec3f(p.x,bed(p)-.15,p.y);}
+fn softPostKneeGW(k:u32)->vec3f{let s=select(-1.,1.,k==1u);let p=softRackXZ(select(-.018,.026,k==1u),s*(softRailHalf+.004));return vec3f(p.x,mix(softPostFootGW(k).y,softRailTopGW(),.56),p.y);}
+fn softStumpBaseGW()->f32{return bed(softStumpAt);}
+fn softStumpRadiusGW(y:f32)->f32{return mix(softStumpLow,softStumpTop,clamp((y-softStumpBaseGW())/softStumpH,0.,1.));}
+fn softStumpGW(p:vec3f,r:f32)->vec3f{
+ let d=p.xz-softStumpAt;let l=length(d);if l>softStumpLow+r{return p;}
+ let top=softStumpBaseGW()+softStumpH;let side=softStumpRadiusGW(p.y)+r-l;let over=top+r-p.y;
+ if side<=0.||over<=0.{return p;}
+ if over<side+.02{return vec3f(p.x,top+r,p.z);}
+ let out_=d/max(l,.0001)*side;return vec3f(p.x+out_.x,p.y,p.z+out_.y);}
 fn softGroundGW(p:vec2f)->vec2f{
  let uv=(p-gridB()+16.)*12.-.5;let j=vec2i(floor(uv));let f=fract(uv);
  if any(j<vec2i(1))||any(j>=vec2i(382)){return vec2f(bed(p),0.);}
@@ -38,23 +62,27 @@ fn softMulGW(a:vec4f,b:vec4f)->vec4f{return vec4f(a.w*b.xyz+b.w*a.xyz+cross(a.xy
 
 fn softClothUVGW(i:u32)->vec2f{return vec2f((f32(i%softCW)-19.5)*softRestX.x,(f32(i/softCW)-11.5)*softRestX.y);}
 fn softClothHomeGW(i:u32)->vec3f{
- let uv=softClothUVGW(i);let r=.04;let arc=r*1.5708;let top=softRailTopGW();let a=abs(uv.x);let side=select(-1.,1.,uv.x>=0.);
- var p=vec3f(softRailX,top,softRailZ+uv.y);
- if i%softCW==20u{p.x+=.032;p.y+=.032;}else if a<arc{let t=uv.x/r;p.x+=r*sin(t);p.y+=r*cos(t);}
- else{let drop=a-arc;let fold=smoothstep(0.,.18,drop);p.x+=side*(r+drop*.07+fold*.03*sin((uv.y+.46)*20.5+side*.9));p.y-=drop*.985;}
- p.x=softRailX+side*max(abs(p.x-softRailX),.018);p.z=softRailZ+uv.y*softGather;
- return p;}
-fn softPinnedGW(i:u32)->bool{let y=i/softCW;return i%softCW==20u&&(y==0u||y==8u||y==15u||y==23u);}
-fn softPegGW(k:u32)->vec3f{let y=array<f32,4>(-11.5,-3.5,3.5,11.5)[k];return vec3f(softRailX+.034,softRailTopGW()+.028,softRailZ+y*softRestX.y*softGather);}
+ let uv=softClothUVGW(i);let r=.04;let arc=r*1.5708;let top=softRailTopGW();let u=(f32(i%softCW)-f32(softFold))*softRestX.x;let a=abs(u);let side=select(-1.,1.,u>=0.);
+ var x=0.;var y=top;let z=uv.y*softGather+.05;
+ if i%softCW==softFold{x=.032;y+=.032;}else if a<arc{let t=u/r;x=r*sin(t);y+=r*cos(t);}
+ else{let drop=a-arc;let fold=smoothstep(0.,.18,drop);x=side*(r+drop*.07+fold*.03*sin((uv.y+.46)*20.5+side*.9));y-=drop*.985;}
+ x=side*max(abs(x),.018);
+ let floor_=bed(softRackXZ(x,z))+.016;
+ if y<floor_{x+=side*(floor_-y);y=floor_;}
+ return softRackWorldGW(x,y,z);}
+fn softPinRowGW(k:u32)->u32{return array<u32,3>(1u,9u,17u)[k];}
+fn softPinnedGW(i:u32)->bool{let y=i/softCW;return i%softCW==softFold&&(y==1u||y==9u||y==17u);}
+fn softPegGW(k:u32)->vec3f{return softRackWorldGW(.034,softRailTopGW()+.028,(f32(softPinRowGW(k))-11.5)*softRestX.y*softGather+.05);}
 fn softLatticeGW(i:u32)->vec3u{return vec3u(i%softJS,(i/softJS)%softJS,i/(softJS*softJS));}
 fn softNodeAtGW(c:vec3u)->u32{return c.x+softJS*(c.y+softJS*c.z);}
 fn softJellyRestGW(i:u32)->vec3f{
- var p=vec3f(softLatticeGW(i))/f32(softJS-1u)*2.-1.;
- let inner=1.-softJellyRound;let c=clamp(p,vec3f(-inner),vec3f(inner));let d=p-c;let l=length(d);
- if l>.0001{p=c+d/l*softJellyRound;}
- return p*softJellyHalf;}
-fn softJellyHomeGW()->vec3f{let p=vec2f(-2.75,5.5);return vec3f(p.x,bed(p)+softJellyHalf+.12,p.y);}
-fn softNutHomeGW(k:u32)->vec3f{let p=select(vec2f(-2.45,4.85),vec2f(-4.3,1.7),k==1u);return vec3f(p.x,bed(p)+softNutR+.01,p.y);}
+ let q=vec3f(softLatticeGW(i))/f32(softJS-1u)*2.-1.;
+ let d=vec2f(q.x*sqrt(1.-q.z*q.z*.5),q.z*sqrt(1.-q.x*q.x*.5));let r=length(d);let t=(q.y+1.)*.5;
+ var shape=1.-.3*pow(t,1.4);let rim=t*t*t*t;shape*=1.-.1*rim*rim-.05*pow(1.-t,8.);
+ let flute=1.+.15*cos(6.*atan2(d.y,d.x+select(0.,.000001,r<.000001)))*clamp((r-.45)/.45,0.,1.)*(1.-.2*t);
+ return vec3f(d.x*softJellyHalf*shape*flute,q.y*softJellyTall-.07*r*r*t*t*t+.014115,d.y*softJellyHalf*shape*flute);}
+fn softJellyHomeGW()->vec3f{return vec3f(softStumpAt.x,softStumpBaseGW()+softStumpH+softJellyTall+.005,softStumpAt.y);}
+fn softNutHomeGW(k:u32)->vec3f{let p=select(vec2f(-2.6,5.28),vec2f(-4.3,1.7),k==1u);return vec3f(p.x,bed(p)+softNutR*softSit+.004,p.y);}
 
 fn softMeshRayGW(inst:u32,o0:vec3f,d0:vec3f,far:f32)->vec4f{
  let anchor=rootStock[3u*inst];let turn=rootStock[3u*inst+1u];let range=rootStock[3u*inst+2u];
@@ -104,19 +132,19 @@ fn softPushSegGW(p:vec3f,a:vec3f,b:vec3f,r:f32)->vec3f{
  if l<r&&l>.00001{return p+d/l*(r-l);}return p;}
 fn softRackGW(p:vec3f,r:f32)->vec3f{
  var q=softPushSegGW(p,softRailEndGW(0u),softRailEndGW(1u),.024+r);
- q=softPushSegGW(q,softPostFootGW(0u),softRailEndGW(0u),.032+r);
- return softPushSegGW(q,softPostFootGW(1u),softRailEndGW(1u),.032+r);}
+ for(var k=0u;k<2u;k++){let knee=softPostKneeGW(k);q=softPushSegGW(q,softPostFootGW(k),knee,.04+r);q=softPushSegGW(q,knee,softRailEndGW(k),.033+r);}
+ return q;}
 fn softPlayerGW(p:vec3f,r:f32)->vec3f{
- let eye=coastView[1205434u].xyz;if p.y>eye.y{return p;}
+ let eye=coastView[cvEyeGW].xyz;if p.y>eye.y{return p;}
  let d=p.xz-controls[2].xy;let l=length(d);let reach=.24+r;
  if l<reach&&l>.0001{return vec3f(p.x+d.x/l*(reach-l),p.y,p.z+d.y/l*(reach-l));}return p;}
 fn softBoxPushGW(p:vec3f,r:f32)->vec3f{
  let c=softGW[6].xyz;let q=softGW[7];let l=softUnturnGW(q,p-c);
- let round=softJellyHalf*softJellyRound;let inner=softJellyHalf-round;
- if any(abs(l)>vec3f(softJellyHalf+r)){return p;}
- let k=clamp(l,vec3f(-inner),vec3f(inner));var d=l-k;var len=length(d);
+ let half_=vec3f(softJellyHalf*.9,softJellyTall,softJellyHalf*.9);let round=.07;let inner=half_-round;
+ if any(abs(l)>half_+r){return p;}
+ let k=clamp(l,-inner,inner);var d=l-k;var len=length(d);
  if len>=round+r{return p;}
- if len<.0001{let a=abs(l);d=select(select(vec3f(0.,0.,sign(l.z)),vec3f(0.,sign(l.y),0.),a.y>a.z),vec3f(sign(l.x),0.,0.),a.x>a.y&&a.x>a.z);len=1.;return p+softTurnGW(q,d*(round+r));}
+ if len<.0001{let a=abs(l)/half_;d=select(select(vec3f(0.,0.,sign(l.z)),vec3f(0.,sign(l.y),0.),a.y>a.z),vec3f(sign(l.x),0.,0.),a.x>a.y&&a.x>a.z);len=1.;return p+softTurnGW(q,d*(round+r));}
  return p+softTurnGW(q,d/len*(round+r-len));}
 
 fn softWaterForceGW(p:vec3f,v:vec3f,n0:vec3f,area:f32,mass:f32,h:f32,twoSided:bool)->vec3f{
@@ -137,7 +165,8 @@ fn softIcoGW(k:u32)->vec3f{
  let f=array<vec3u,20>(vec3u(0,11,5),vec3u(0,5,1),vec3u(0,1,7),vec3u(0,7,10),vec3u(0,10,11),vec3u(1,5,9),vec3u(5,11,4),vec3u(11,10,2),vec3u(10,7,6),vec3u(7,1,8),vec3u(3,9,4),vec3u(3,4,2),vec3u(3,2,6),vec3u(3,6,8),vec3u(3,8,9),vec3u(4,9,5),vec3u(2,4,11),vec3u(6,2,10),vec3u(8,6,7),vec3u(9,8,1));
  let c=f[k];return (t[c.x]+t[c.y]+t[c.z])/3.;}
 fn softContactGW(before:vec3f,p0:vec3f,r:f32,grip:f32)->vec3f{
- var p=p0;let g=softGroundGW(p.xz).x+r;
+ var p=softStumpGW(p0,r);if any(p!=p0){let slip=(p.xz-before.xz)*grip;if p.y>p0.y{p.x-=slip.x;p.z-=slip.y;}}
+ let g=softGroundGW(p.xz).x+r;
  if p.y<g{p.y=g;let slide=p.xz-before.xz;let pull=slide*grip;p.x-=pull.x;p.z-=pull.y;}
  return p;}
 
@@ -168,12 +197,54 @@ fn softTetherGW(p0:vec3f,i:u32,held:u32)->vec3f{
  if held<softCN&&i!=held&&!softPinnedGW(i){
   let reach=distance(softClothUVGW(i),softClothUVGW(held))*1.06+.004;let d=p-softGW[softCP+held].xyz;let l=length(d);
   if l>reach{p-=d/l*(l-reach)*.75;}}
- for(var k=0u;k<4u;k++){
-  let row=array<u32,4>(0u,8u,15u,23u)[k];let pin=row*softCW+20u;
+ for(var k=0u;k<3u;k++){
+  let pin=softPinRowGW(k)*softCW+softFold;
   let reach=distance(softClothUVGW(i),softClothUVGW(pin))*1.05+.012;let d=p-softClothHomeGW(pin);let l=length(d);
   if l>reach{p-=d/l*(l-reach);}}
  return p;}
 
+fn softTopCellGW(j:vec2i)->f32{
+ let c=clamp(j,vec2i(0),vec2i(63));let k=u32(c.x+64*c.y);return softGW[softTop+k/4u][k%4u];}
+fn softTopAtGW(p:vec2f)->f32{
+ let box=softGW[softTop-1u];if box.z<=0.{return -1e5;}
+ let uv=(p-box.xy)/box.zw*64.-.5;if any(uv<vec2f(-1.))||any(uv>vec2f(64.)){return -1e5;}
+ let j=vec2i(floor(uv));let f=uv-vec2f(j);
+ let a=vec4f(softTopCellGW(j),softTopCellGW(j+vec2i(1,0)),softTopCellGW(j+vec2i(0,1)),softTopCellGW(j+vec2i(1)));
+ let top=max(max(a.x,a.y),max(a.z,a.w));let b=max(a,vec4f(top-.015));
+ return mix(mix(b.x,b.y,f.x),mix(b.z,b.w,f.x),f.y);}
+@compute @workgroup_size(64) fn softHeightGW(@builtin(global_invocation_id) g:vec3u){
+ let k=g.x;if k>=4096u{return;}
+ let box=softGW[softTop-1u];let p=box.xy+(vec2f(f32(k%64u),f32(k/64u))+.5)/64.*box.zw;
+ let from_=softGW[softTop-2u].y;let far=2.4;
+ let hit=softStaticRayGW(16u,vec3f(p.x,from_,p.y),vec3f(0.,-1.,0.),far);
+ softGW[softTop+k/4u][k%4u]=select(-1e5,from_-hit.w,hit.w<=far);}
+fn softNeighboursGW(i:u32){
+ let p=softGW[softCP+i].xyz;let cell=vec2i(i32(i%softCW),i32(i/softCW));
+ var best=array<f32,8>(1e3,1e3,1e3,1e3,1e3,1e3,1e3,1e3);var who=array<f32,8>(-1.,-1.,-1.,-1.,-1.,-1.,-1.,-1.);
+ let reach=softThick+.02;
+ for(var b=0u;b<60u;b++){
+  if any(p<softGW[softCB+2u*b].xyz-reach)||any(p>softGW[softCB+2u*b+1u].xyz+reach){continue;}
+  let x0=(b%10u)*4u;let y0=(b/10u)*4u;
+  for(var k=0u;k<16u;k++){
+   let x=x0+k%4u;let y=y0+k/4u;if abs(i32(x)-cell.x)<=1&&abs(i32(y)-cell.y)<=1{continue;}
+   let j=y*softCW+x;let far=distance(softGW[softCP+j].xyz,p);if far>=reach||far>=best[7]{continue;}
+   var at=7u;while at>0u&&best[at-1u]>far{best[at]=best[at-1u];who[at]=who[at-1u];at--;}
+   best[at]=far;who[at]=f32(j);}}
+ softGW[softCK+2u*i]=vec4f(who[0],who[1],who[2],who[3]);softGW[softCK+2u*i+1u]=vec4f(who[4],who[5],who[6],who[7]);}
+fn softSelfGW(i:u32,held:u32){
+ var fix=vec3f(0.);var hits=0.;
+ if i!=held&&!softPinnedGW(i){
+  let p=softGW[softCP+i].xyz;let was=softGW[softCQ+i].xyz;
+  for(var k=0u;k<8u;k++){
+   let id=softGW[softCK+2u*i+k/4u][k%4u];if id<0.{break;}
+   let j=u32(id);let q=softGW[softCP+j].xyz;let d=p-q;let l=length(d);if l>softThick*1.8{continue;}
+   let old=was-softGW[softCQ+j].xyz;let ol=length(old);let along=old/max(ol,.00001);
+   let s=dot(d,along);let crossed=ol>.0001&&s<0.;
+   if !crossed&&l>=softThick{continue;}
+   var push=select(d/max(l,.00001)*(softThick-l),along*min(softThick-s,.02),crossed);
+   let slip=(p-was)-(q-softGW[softCQ+j].xyz);push-=(slip-along*dot(slip,along))*.12;
+   fix+=push*select(.5,1.,j==held||softPinnedGW(j));hits+=1.;}}
+ softGW[softCX+i]=vec4f(fix/max(1.,hits*.6),0.);}
 @compute @workgroup_size(256) fn softClothGW(@builtin(local_invocation_index) lane:u32){
  let steps=select(4u,7u,tierGW()>1u);let h=softDtGW()/f32(steps);
  let fresh=softGW[23].x>0.;let held=select(softCN,u32(softGW[0].z),softGW[0].y==1.);
@@ -183,6 +254,8 @@ fn softTetherGW(p0:vec3f,i:u32,held:u32)->vec3f{
   if fresh{let p=softClothHomeGW(i);softGW[softCP+i]=vec4f(p,1.);softGW[softCV+i]=vec4f(0.);}
   if poke.w==1.{let d=distance(softGW[softCP+i].xyz,poke.xyz);if d<.2{let v=softGW[softCV+i].xyz+pokeDir.xyz*(1.-d/.2);softGW[softCV+i]=vec4f(v,0.);}}
   softGW[softCS+i]=softGW[softCP+i];}
+ storageBarrier();
+ for(var i=lane;i<softCN;i+=256u){softNeighboursGW(i);}
  for(var s=0u;s<steps;s++){
   storageBarrier();
   for(var i=lane;i<softCN;i+=256u){
@@ -214,44 +287,40 @@ fn softTetherGW(p0:vec3f,i:u32,held:u32)->vec3f{
     softEdgeGW(softCP+a,softCP+b,rest,soft,h,softCP+held);}
   }
   storageBarrier();
+  for(var i=lane;i<softCN;i+=256u){softSelfGW(i,held);}
+  storageBarrier();
+  for(var i=lane;i<softCN;i+=256u){softGW[softCP+i]=vec4f(softGW[softCP+i].xyz+softGW[softCX+i].xyz,1.);}
+  storageBarrier();
   for(var i=lane;i<softCN;i+=256u){
    let before=softGW[softCQ+i].xyz;var p=softGW[softCP+i].xyz;let raw=p;
    if softPinnedGW(i){p=softClothHomeGW(i);}else if i!=held{
-    let ends=softRailEndGW(0u);let col=i%softCW;if abs(p.x-ends.x)<.3&&(col<19u||col>23u){p=softRackGW(p,.012);}
-    else if softGW[0].y!=1.&&abs(p.x-ends.x)<.09&&abs(p.z-softRailZ)<.56&&p.y>ends.y-.08&&p.y<ends.y+.08{p.x=max(p.x,ends.x+.029);}
+    let top=softRailTopGW();let col=i%softCW;var l=softRackLocalGW(p);
+    if abs(l.x)<.3&&(col+1u<softFold||col>softFold+3u){p=softRackGW(p,.012);}
+    else if softGW[0].y!=1.&&abs(l.x)<.09&&abs(l.z)<.56&&l.y>top-.08&&l.y<top+.08{p=softRackWorldGW(max(l.x,.029),l.y,l.z);}
     if any(p!=raw){p=mix(p,before+(p-raw),.6);}
-    if softGW[0].y!=1.&&(col<17u||col>23u)&&abs(p.z-softRailZ)<.56&&abs(p.x-ends.x)<.3&&p.y<ends.y-.05{let side=select(-1.,1.,col>20u);let near=side*(p.x-ends.x);if near<.022{p.x+=side*(.022-near)*.3;}}
+    l=softRackLocalGW(p);
+    if softGW[0].y!=1.&&(col+3u<softFold||col>softFold+3u)&&abs(l.z)<.56&&abs(l.x)<.3&&l.y<top-.05{let side=select(-1.,1.,col>softFold);let near=side*l.x;if near<.022{p=softRackWorldGW(l.x+side*(.022-near)*.3,l.y,l.z);}}
     p=softBoxPushGW(p,.012);
     for(var k=0u;k<2u;k++){let n=softGW[8u+3u*k].xyz;p=softPushSegGW(p,n,n,softNutR+.012);}
     p=softPlayerGW(p,.012);}
    if held<softCN&&!softPinnedGW(i){p=softTetherGW(p,i,held);}
    p=softContactGW(before,p,.012,.55);
+   let rest_=softTopAtGW(p.xz)+.014;let resting=p.y<rest_&&before.y>rest_-.07&&!softPinnedGW(i);
+   if resting{p.y=min(rest_,max(p.y,before.y)+.3*h);let slide=(p.xz-before.xz)*.5;p.x-=slide.x;p.z-=slide.y;}
    softGW[softCP+i]=vec4f(p,1.);
-   var v=(p-before)/h;let sp=length(v);if sp>7.{v*=7./sp;}
+   var v=(p-before)/h;if resting{v.y=min(v.y,0.);v*=.6;}let sp=length(v);if sp>7.{v*=7./sp;}
    softGW[softCV+i]=vec4f(v,0.);}
  }
  storageBarrier();
  if lane==0u{softMeshGW=select(0u,1u,softGW[16].x>=0.);}
  if workgroupUniformLoad(&softMeshGW)>0u{
   for(var i=lane;i<softCN;i+=256u){
-   let a=softGW[softCS+i].xyz;let b=softGW[softCP+i].xyz;let m=b-a;let l=length(m);
-   let dir=select(vec3f(0.,-1.,0.),m/l,l>.00001);
-   let hit=softStaticRayGW(16u,a,dir,l+.014);
-   if hit.w<=l+.014{
-    let at=a+dir*hit.w;let rest=b-at;var p=at+hit.xyz*.014+(rest-hit.xyz*dot(rest,hit.xyz))*.5;
+   let a=softGW[softCS+i].xyz;let b=softGW[softCP+i].xyz;let m=b-a;let l=length(m);if l<.004{continue;}
+   let hit=softStaticRayGW(16u,a,m/l,l+.014);
+   if hit.w<=l+.014&&hit.y<.6{
+    let at=a+m/l*hit.w;let rest=b-at;let p=at+hit.xyz*.014+(rest-hit.xyz*dot(rest,hit.xyz))*.5;
     softGW[softCP+i]=vec4f(p,1.);
     let v=softGW[softCV+i].xyz;softGW[softCV+i]=vec4f((v-hit.xyz*min(0.,dot(v,hit.xyz)))*.6,0.);}}
-  for(var c=0u;c<4u;c++){
-   storageBarrier();
-   for(var i=lane;i<softCN;i+=256u){
-    let x=i%softCW;let y=i/softCW;var j=0u;
-    if c<2u{if (x&1u)!=c||x+1u>=softCW{continue;}j=i+1u;}else{if (y&1u)!=c-2u||y+1u>=softCH{continue;}j=i+softCW;}
-    let pa=softGW[softCP+i].xyz;let pb=softGW[softCP+j].xyz;let m=pb-pa;let l=length(m);if l<.001{continue;}
-    let hit=softStaticRayGW(16u,pa,m/l,l);if hit.w>l{continue;}
-    let at=pa+m/l*hit.w;var n=hit.xyz;
-    if dot(softGW[softCS+i].xyz+softGW[softCS+j].xyz-2.*at,n)<0.{n=-n;}
-    let depth=clamp(.006-min(dot(pa-at,n),dot(pb-at,n)),0.,.03);
-    softGW[softCP+i]=vec4f(pa+n*depth,1.);softGW[softCP+j]=vec4f(pb+n*depth,1.);}}
  }
  storageBarrier();
  for(var i=lane;i<softCN;i+=256u){
@@ -387,12 +456,12 @@ fn softPickGW(eye:vec3f,r:vec3f){
 fn softNutGW(k:u32,dt:f32){
  let at=8u+3u*k;var p=softGW[at].xyz;var quiet=softGW[at].w;var v=softGW[at+1u].xyz;var spin=softGW[at+2u];
  let grabbed=softGW[0].y==3.+f32(k);
- if softGW[23].x>0.{p=softNutHomeGW(k);v=vec3f(0.);quiet=0.;spin=vec4f(0.,0.,0.,1.);}
+ if softGW[23].x>0.{p=softNutHomeGW(k);v=vec3f(0.);quiet=0.;spin=normalize(select(vec4f(.3,.55,.2,.75),vec4f(-.5,.2,.6,.59),k==1u));}
  if softGW[24].w==3.+f32(k){v+=softGW[25].xyz*1.4;}
  let water=softGroundGW(p.xz);
  var omega=softGW[29u+k].xyz;if softGW[23].x>0.{omega=vec3f(0.);}
  let wet=water.y>.01&&water.x+water.y>p.y-softNutR;
- let touched=grabbed||wet||softPlayerNearGW(p-vec3f(softNutR),p+vec3f(softNutR))||abs(p.y-softNutR-water.x)>.02;
+ let touched=grabbed||wet||softPlayerNearGW(p-vec3f(softNutR),p+vec3f(softNutR))||(abs(p.y-softNutR*softSit-water.x)>.02&&distance(p.xz,softStumpAt)>softStumpLow+softNutR);
  var near=false;
  for(var b=0u;b<2u;b++){
   if softGW[23].y+softGW[23].z==0.{break;}
@@ -430,7 +499,7 @@ fn softNutGW(k:u32,dt:f32){
     let size=length(omega);if size>9.{omega*=9./size;}}
    p+=v*h;
    if grabbed{p=mix(before,softGW[22].xyz,1.-exp(-22.*h));v=(p-before)/h;}
-   p=softRackGW(p,softNutR);p=softPlayerGW(p,softNutR);
+   p=softRackGW(p,softNutR);p=softPlayerGW(p,softNutR);p=softStumpGW(p,softNutR*softSit);
    let other=softGW[8u+3u*(1u-k)].xyz;p=softPushSegGW(p,other,other,2.*softNutR);
    p=softBoxPushGW(p,softNutR*.9);
    if softGW[20].x>=0.{
@@ -440,11 +509,11 @@ fn softNutGW(k:u32,dt:f32){
      let hit=softStaticRayGW(list,p,axis,softNutR);
      if hit.w<=softNutR{let depth=max(0.,softNutR-hit.w*abs(dot(axis,hit.xyz)));p+=hit.xyz*depth;v-=hit.xyz*min(0.,dot(v,hit.xyz));}}}
    let g=softGroundGW(p.xz).x;
-   if p.y<g+softNutR{
+   if p.y<g+softNutR*softSit{
     let e=.08;let n=normalize(vec3f(softGroundGW(p.xz-vec2f(e,0.)).x-softGroundGW(p.xz+vec2f(e,0.)).x,2.*e,softGroundGW(p.xz-vec2f(0.,e)).x-softGroundGW(p.xz+vec2f(0.,e)).x));
-    p.y=g+softNutR;let into=dot(v,n);if into<0.{v-=n*into*1.2;}v*=exp(-3.2*h);
+    p.y=g+softNutR*softSit;let into=dot(v,n);if into<0.{v-=n*into*1.2;}v*=exp(-3.2*h);
     if length(v)<.22&&under==0.&&!grabbed{v=vec3f(0.);p=vec3f(before.x,p.y,before.z);}}
-   if under==0.||p.y<g+softNutR+.004{let moved=p-before;omega=cross(vec3f(0.,1.,0.),moved)/(softNutR*h);}
+   if under==0.||p.y<g+softNutR*softSit+.004{let moved=p-before;omega=cross(vec3f(0.,1.,0.),moved)/(softNutR*h);}
    let angle=length(omega)*h;
    if angle>.00001&&angle<1.{spin=normalize(softMulGW(vec4f(normalize(omega)*sin(angle*.5),cos(angle*.5)),spin));}
   }}
@@ -454,18 +523,19 @@ fn softNutGW(k:u32,dt:f32){
 fn softArgGW(slot:u32,x:u32){softArgsGW[slot*3u]=x;softArgsGW[slot*3u+1u]=1u;softArgsGW[slot*3u+2u]=1u;}
 fn softWakeGW(i:u32){
  if i>0u{return;}
- if !softOnGW(){for(var k=0u;k<5u;k++){softArgGW(k,0u);}softGW[0]=vec4f(0.);return;}
+ if !softOnGW(){for(var k=0u;k<6u;k++){softArgGW(k,0u);}softGW[0]=vec4f(0.);return;}
  let fresh=softGW[0].x<1.||controls[3].w>0.;
  softGW[23]=vec4f(select(0.,1.,fresh),softGW[23].yzw);
  if fresh{
   softGW[0]=vec4f(1.,0.,0.,0.);
   softGW[1]=vec4f(1.,0.,0.,0.);
-  softGW[2]=vec4f(softRailX-.2,bed(vec2f(softRailX,softRailZ)),softRailZ-.65,0.);
-  softGW[3]=vec4f(softRailX+.2,softRailTopGW()+.1,softRailZ+.65,1.);
+  softGW[2]=vec4f(softRailX-.45,bed(vec2f(softRailX,softRailZ)),softRailZ-.6,0.);
+  softGW[3]=vec4f(softRailX+.45,softRailTopGW()+.1,softRailZ+.6,1.);
+  for(var k=0u;k<60u;k++){softGW[softCB+2u*k]=vec4f(1e5);softGW[softCB+2u*k+1u]=vec4f(-1e5);}
   let j=softJellyHomeGW();
   softGW[4]=vec4f(j-vec3f(.3),0.);softGW[5]=vec4f(j+vec3f(.3),1.);softGW[6]=vec4f(j,0.);softGW[7]=vec4f(0.,.2,0.,.9798);
   softGW[16]=vec4f(-1.);softGW[18]=vec4f(-1.);softGW[20]=vec4f(-1.);}
- let eye=coastView[1205434u].xyz;
+ let eye=coastView[cvEyeGW].xyz;
  let buttons=u32(handLiveGW[10].y);
  let press=(buttons&1u)!=0u||controls[0].z!=0.;
  let edge=press&&softGW[1].x==0.&&!fresh;
@@ -496,7 +566,14 @@ fn softWakeGW(i:u32){
  softNutGW(0u,softDtGW());softNutGW(1u,softDtGW());
  let any_=awake[0]||awake[1];
  softArgGW(0u,select(0u,1u,awake[0]));softArgGW(1u,select(0u,1u,awake[1]));
- softArgGW(2u,select(0u,1u,any_));softArgGW(3u,select(0u,115u,any_));}
+ softArgGW(2u,select(0u,1u,any_));softArgGW(3u,select(0u,115u,any_));
+ let meshed=awake[0]&&softGW[16].x>=0.;
+ let low=floor((.5*(softGW[2].xz+softGW[3].xz)-1.12)*3.125)*.32;let span=select(vec2f(0.),vec2f(2.56),meshed);
+ let box=vec4f(low,span);let ids=dot(softGW[16],vec4f(1.,7.,49.,343.))+dot(softGW[17],vec4f(2401.,16807.,117649.,823543.));
+ let seen=softGW[softTop-2u];let stale=meshed&&(any(box!=softGW[softTop-1u])||ids!=seen.x||seen.z>=30.);
+ softGW[softTop-1u]=box;
+ softGW[softTop-2u]=select(vec4f(seen.xy,seen.z+1.,0.),vec4f(ids,bed(low+span*.5)+1.7,0.,0.),stale);
+ softArgGW(5u,select(0u,64u,stale));}
 
 fn softFaceGW(f:u32,u:u32,v:u32)->u32{
  let n=softJS-1u;
@@ -564,13 +641,52 @@ fn softCapsuleGW(o:vec3f,d:vec3f,a:vec3f,b:vec3f,r:f32)->vec4f{
  var t=(-qb-sqrt(h))/max(qa,.000001);let y=baoa+t*bard;
  if y<=0.||y>=baba{let oc=select(o-b,oa,y<=0.);qb=dot(d,oc);qc=dot(oc,oc)-r*r;h=qb*qb-qc;if h<0.{return vec4f(0.,0.,0.,-1.);}t=-qb-sqrt(h);}
  let p=o+d*t;return vec4f((p-softSegGW(p,a,b))/r,t);}
+struct softStick{a:vec3f,b:vec3f,r:f32,kind:u32}
+fn softStickGW(k:u32)->softStick{
+ let along=vec3f(softRackA.x,0.,softRackA.y);let across=vec3f(softRackN.x,0.,softRackN.y);let up=vec3f(0.,1.,0.);
+ let s=select(-1.,1.,(k&1u)!=0u);let e=k&1u;
+ if k==0u{return softStick(softRailEndGW(0u),softRailEndGW(1u),.024,2u);}
+ if k<3u{let w=k-1u;let end=softRailEndGW(w);let out_=select(-1.,1.,w==1u);
+  return softStick(end,end+along*out_*select(.15,.23,w==1u)+up*select(.034,-.028,w==1u)+across*select(-.01,.035,w==1u),select(.022,.019,w==1u),2u);}
+ if k<5u{return softStick(softPostFootGW(k-3u),softPostKneeGW(k-3u),.043,2u);}
+ if k<7u{let w=k-5u;return softStick(softPostKneeGW(w),softRailEndGW(w)+up*select(.05,.075,w==1u)+across*select(.008,-.012,w==1u),.033,2u);}
+ if k<9u{let w=k-7u;let end=softRailEndGW(w);return softStick(end-up*.1,end+up*select(.075,.11,w==1u)+along*select(-.045,.02,w==1u)+across*.055,.019,2u);}
+ if k<11u{let w=k-9u;let end=softRailEndGW(w)+across*.006;return softStick(end-up*.038-along*.014,end+up*.012+along*.012,.04,5u);}
+ if k<14u{let a=softPegGW(k-11u);return softStick(a-up*.04,a+vec3f(.012,.045,0.),.012,7u);}
+ let angle=select(select(1.35,3.4,k==15u),4.95,k==16u);let dir=vec3f(cos(angle),0.,sin(angle));let base=softStumpBaseGW();
+ let foot=softStumpAt+dir.xz*(softStumpLow+.12);
+ return softStick(vec3f(softStumpAt.x,base+.045,softStumpAt.y)+dir*(softStumpLow-.09),vec3f(foot.x,bed(foot)-.085,foot.y),.038,6u);}
+fn softAboveGW(p:vec3f)->bool{return p.y>=softGroundGW(p.xz).x-.002;}
+fn softStumpRayGW(o:vec3f,d:vec3f,hit_:softHit)->softHit{
+ var hit=hit_;let base=softStumpBaseGW();let top=base+softStumpH;let q=o-vec3f(softStumpAt.x,base,softStumpAt.y);
+ let grow=(softStumpTop-softStumpLow)/softStumpH;let r0=softStumpLow+grow*q.y;let dr=grow*d.y;
+ let a=dot(d.xz,d.xz)-dr*dr;let b=dot(q.xz,d.xz)-r0*dr;let c=dot(q.xz,q.xz)-r0*r0;let h=b*b-a*c;
+ if h>0.&&a>.000001{
+  let t=(-b-sqrt(h))/a;let y=q.y+d.y*t;
+  if t>.0004&&t<hit.t&&y>-.12&&y<=softStumpH&&softAboveGW(o+d*t){
+   let at=q+d*t;let around=atan2(at.z,at.x);let flat_=normalize(at.xz);
+   hit.t=t;hit.n=normalize(vec3f(flat_.x,-grow,flat_.y));hit.uv=vec2f(around,y);hit.kind=6u;}}
+ if d.y< -.0001{
+  let t=(top-o.y)/d.y;let at=(o+d*t).xz-softStumpAt;
+  if t>.0004&&t<hit.t&&dot(at,at)<softStumpTop*softStumpTop{hit.t=t;hit.n=vec3f(0.,1.,0.);hit.uv=at;hit.kind=8u;}}
+ return hit;}
+fn softRackRayGW(o:vec3f,d:vec3f,hit_:softHit,inv:vec3f)->softHit{
+ var hit=hit_;
+ let centre=vec3f(softRailX,softRailTopGW()-.4,softRailZ)-o;let near=dot(centre,d);
+ if dot(centre,centre)-near*near<1.17{
+  for(var k=0u;k<14u;k++){
+   let s=softStickGW(k);let c=softCapsuleGW(o,d,s.a,s.b,s.r);
+   if c.w>.0004&&c.w<hit.t&&softAboveGW(o+d*c.w){hit.t=c.w;hit.n=c.xyz;hit.uv=vec2f(dot(o+d*c.w-s.a,normalize(s.b-s.a))+f32(k)*3.1,atan2(dot(c.xyz,cross(normalize(s.b-s.a),vec3f(.31,.2,.93))),dot(c.xyz,normalize(cross(cross(normalize(s.b-s.a),vec3f(.31,.2,.93)),normalize(s.b-s.a))))));hit.kind=s.kind;}}}
+ let stump=vec3f(softStumpAt.x,softStumpBaseGW()+softStumpH*.5,softStumpAt.y)-o;let mid=dot(stump,d);
+ if dot(stump,stump)-mid*mid<.26{
+  hit=softStumpRayGW(o,d,hit);
+  for(var k=14u;k<17u;k++){
+   let s=softStickGW(k);let c=softCapsuleGW(o,d,s.a,s.b,s.r);
+   if c.w>.0004&&c.w<hit.t&&softAboveGW(o+d*c.w){hit.t=c.w;hit.n=c.xyz;hit.uv=vec2f(atan2(c.z,c.x),(o+d*c.w).y-softStumpBaseGW()-.02);hit.kind=6u;}}}
+ return hit;}
 fn softClothRayGW(o:vec3f,d:vec3f,hit_:softHit,any_:bool)->softHit{
- var hit=hit_;let inv=1./select(vec3f(.000001),d,abs(d)>vec3f(.000001));
- for(var post=0u;post<7u;post++){
-  var a=softRailEndGW(0u);var b=softRailEndGW(1u);var r=.024;
-  if post>2u{a=softPegGW(post-3u);b=a+vec3f(.012,.045,0.);a.y-=.04;r=.013;}else if post>0u{a=softPostFootGW(post-1u);b=softRailEndGW(post-1u);r=.032;b.y+=.035;}
-  let c=softCapsuleGW(o,d,a,b,r);
-  if c.w>.0004&&c.w<hit.t{hit.t=c.w;hit.n=c.xyz;let p=o+d*c.w;hit.uv=vec2f(select(p.y,p.z,post==0u),atan2(c.z,select(c.x,c.y,post==0u)));hit.kind=2u;}}
+ let inv=1./select(vec3f(.000001),d,abs(d)>vec3f(.000001));
+ var hit=softRackRayGW(o,d,hit_,inv);
  if !softBoxHitGW(softCB+150u,o,inv,hit.t){return hit;}
  for(var m=0u;m<15u;m++){
   if !softBoxHitGW(softCB+120u+2u*m,o,inv,hit.t){continue;}
@@ -615,14 +731,15 @@ fn softNutRayGW(k:u32,o:vec3f,d:vec3f,hit_:softHit)->softHit{
  let lo=softUnturnGW(q,o-c)/scale;let ld=softUnturnGW(q,d)/scale;
  let a=dot(ld,ld);let b=dot(lo,ld);let cc=dot(lo,lo)-1.;let h=b*b-a*cc;
  if h<0.{return hit;}
- let t=(-b-sqrt(h))/a;if t<.0004||t>=hit.t{return hit;}
+ let t=(-b-sqrt(h))/a;if t<.0004||t>=hit.t||!softAboveGW(o+d*t){return hit;}
  let l=lo+ld*t;hit.t=t;hit.n=normalize(softTurnGW(q,l/scale));hit.uv=vec2f(atan2(l.y,l.x),l.z);hit.kind=4u;
  return hit;}
 fn softSlabGW(o:vec3f,d:vec3f)->vec2f{
- let q=softGW[7];let lo=softUnturnGW(q,o-softGW[6].xyz);let ld=softUnturnGW(q,d);
- let inv=1./select(vec3f(.000001),ld,abs(ld)>vec3f(.000001));
- let a=(vec3f(-softJellyHalf*.96)-lo)*inv;let b=(vec3f(softJellyHalf*.96)-lo)*inv;let low=min(a,b);let high=max(a,b);
- return vec2f(max(low.x,max(low.y,low.z)),min(high.x,min(high.y,high.z)));}
+ let q=softGW[7];let scale=vec3f(softJellyHalf*.92,softJellyTall*1.12,softJellyHalf*.92);
+ let lo=softUnturnGW(q,o-softGW[6].xyz)/scale;let ld=softUnturnGW(q,d)/scale;
+ let a=dot(ld,ld);let b=dot(lo,ld);let h=b*b-a*(dot(lo,lo)-1.);
+ if h<0.{return vec2f(1.,-1.);}
+ let root=sqrt(h);return vec2f((-b-root)/a,(-b+root)/a);}
 fn softSceneRayGW(o:vec3f,d:vec3f,far:f32)->f32{
  var hit=softHit(far,vec3f(0.),vec2f(0.),0u,0.);var seen=1.;
  let c=softClothRayGW(o,d,hit,true);if c.kind!=0u{return 0.;}
@@ -667,7 +784,7 @@ fn softCapableGW()->bool{return false;}
 fn softShadeGW(q:vec3f)->vec3f{return vec3f(1.);}
 
 fn softProjectGW(lo:vec3f,hi:vec3f)->vec4u{
- let eye=coastView[1205434u].xyz;let axes=controls[9];let res=camera.resolution;
+ let eye=coastView[cvEyeGW].xyz;let axes=controls[9];let res=camera.resolution;
  var low=vec2f(1e6);var high=vec2f(-1e6);var front=0u;
  for(var k=0u;k<8u;k++){
   let v=vec3f(select(lo.x,hi.x,(k&1u)!=0u),select(lo.y,hi.y,(k&2u)!=0u),select(lo.z,hi.z,k>3u))-eye;
@@ -692,7 +809,10 @@ fn softPrepareGW(i:u32){
   var lo=vec3f(0.);var hi=vec3f(0.);
   if b<2u{lo=softGW[2u+2u*b].xyz-.015;hi=softGW[3u+2u*b].xyz+.015;}
   else{let n=softGW[8u+3u*(b-2u)].xyz;lo=n-softNutR*1.2;hi=n+softNutR*1.2;}
-  if b==0u{lo=min(lo,min(softPostFootGW(0u),softPostFootGW(1u))-.04);hi=max(hi,softRailEndGW(1u)+.04);}
+  if b==0u{
+   let stump=vec3f(softStumpAt.x,softStumpBaseGW(),softStumpAt.y);
+   lo=min(lo,stump-vec3f(softStumpLow+.16,.16,softStumpLow+.16));hi=max(hi,stump+vec3f(softStumpLow+.16,softStumpH+.02,softStumpLow+.16));
+   for(var k=0u;k<9u;k++){let s=softStickGW(k);lo=min(lo,min(s.a,s.b)-s.r-.02);hi=max(hi,max(s.a,s.b)+s.r+.02);}}
   var rect=softProjectGW(lo,hi);
   if total+rect.z*rect.w>capacity{rect=vec4u(0u);}
   softLayerGW[b]=rect;bases[b]=total;total+=rect.z*rect.w;}
@@ -700,7 +820,7 @@ fn softPrepareGW(i:u32){
  for(var k=0u;k<2u;k++){softLayerGW[8u+k]=bitcast<vec4u>(vec4f(softGW[8u+3u*k].xyz,softNutR));}
  if softGW[23].x>0.{softLayerGW[10]=vec4u(0u);}
  var stamp=bitcast<u32>(controls[0].w)^(u32(camera.resolution.x)<<16u)^u32(camera.resolution.y);
- let view=array<vec4f,4>(coastView[1205434u],controls[9],vec4f(softGW[8].xyz,softGW[10].w),vec4f(softGW[11].xyz,softGW[13].w));
+ let view=array<vec4f,4>(coastView[cvEyeGW],controls[9],vec4f(softGW[8].xyz,softGW[10].w),vec4f(softGW[11].xyz,softGW[13].w));
  for(var k=0u;k<16u;k++){stamp=(stamp^bitcast<u32>(view[k/4u][k%4u]))*16777619u;}
  for(var k=0u;k<4u;k++){let r=softLayerGW[k];stamp=(stamp^(r.x+(r.y<<11u)+(r.z<<22u)+r.w*977u))*16777619u;}
  let moving=softGW[23].x+softGW[23].y+softGW[23].z+softGW[9].w+softGW[12].w>0.;
@@ -738,10 +858,47 @@ fn softShadeHitGW(o:vec3f,d:vec3f,hit:softHit)->array<vec3f,2>{
   let back=max(0.,dot(-n,light))*.3;
   let sheen=pow(1.-saturate(dot(-d,n)),4.)*.12;
   color=softLitGW(dye,n,pos,sun,back*sun)+vec3f(.9,.75,.6)*sheen*(.3+.7*sun);
- }else if hit.kind==2u{
-  let grain=foamNoise(vec2f(hit.uv.x*9.,hit.uv.y*11.))*.6+foamNoise(vec2f(hit.uv.x*60.,hit.uv.y*9.))*.4;
-  let wood=mix(vec3f(.17,.09,.045),vec3f(.46,.31,.18),grain)*select(1.,1.5,pos.y>softRailTopGW()+.032&&abs(pos.z-softRailZ)<softRailHalf-.1);
+ }else if hit.kind==2u||hit.kind==7u{
+  let fine=1.-smoothstep(.0025,.009,hit.t*1.04/max(1.,camera.resolution.y));
+  let warp=foamNoise(vec2f(hit.uv.x*7.,hit.uv.y*1.3))-.5;
+  let grain=foamNoise(vec2f(hit.uv.x*6.+warp,hit.uv.y*9.+warp*3.))*.55+mix(.5,foamNoise(vec2f(hit.uv.x*14.,hit.uv.y*34.+warp*9.)),fine)*.45;
+  let crack=fine*(1.-smoothstep(.04,.16,abs(foamNoise(vec2f(hit.uv.x*3.,hit.uv.y*13.+warp*4.))-.5)));
+  let knot=smoothstep(.72,.86,foamNoise(vec2f(hit.uv.x*11.+4.,hit.uv.y*3.)));
+  var wood=mix(vec3f(.15,.105,.07),vec3f(.47,.39,.29),smoothstep(.2,.8,grain));
+  wood=mix(wood,vec3f(.09,.055,.032),max(crack*.55,knot*.7));
+  if hit.kind==7u{wood=vec3f(.55,.38,.2)*(.75+.5*grain);}
   color=softLitGW(wood,n,pos,softSunGW(pos,n),0.);
+ }else if hit.kind==5u{
+  let turns=fract(hit.uv.x*95.+hit.uv.y*.35);let ridge=sin(turns*3.14159);
+  let fibre=foamNoise(vec2f(hit.uv.x*190.,hit.uv.y*7.));
+  let rope=mix(vec3f(.13,.09,.045),vec3f(.56,.44,.25),ridge*(.6+.6*fibre));
+  color=softLitGW(rope,n,pos,softSunGW(pos,n),0.);
+ }else if hit.kind==6u{
+  let fine=1.-smoothstep(.0025,.009,hit.t*1.04/max(1.,camera.resolution.y));
+  let ring=vec2f(cos(hit.uv.x),sin(hit.uv.x));
+  let warp=foamNoise(ring*3.+vec2f(hit.uv.y*6.,0.))-.5;
+  let furrow=foamNoise(ring*11.+vec2f(warp*2.,hit.uv.y*5.));
+  let flake=mix(.5,foamNoise(ring*29.+vec2f(hit.uv.y*38.+warp*6.,warp*3.)),fine);
+  let split=1.-smoothstep(.02,.13,abs(foamNoise(ring*8.5+vec2f(warp*2.5,hit.uv.y*2.4))-.5));
+  let plate=1.-smoothstep(.015,.09,abs(foamNoise(ring*4.+vec2f(hit.uv.y*24.+warp*3.,warp))-.5));
+  var bark=mix(vec3f(.12,.08,.052),vec3f(.33,.26,.19),smoothstep(.3,.72,furrow))*(.62+.76*flake);
+  bark*=1.-.68*max(split,plate*.7)*fine;
+  bark=mix(bark,vec3f(.5,.4,.27),smoothstep(softStumpH-.022,softStumpH-.004,hit.uv.y));
+  n=normalize(n+vec3f(-ring.y,0.,ring.x)*(furrow-.5)*.9*fine+vec3f(0.,flake-.5,0.)*.4*fine);
+  let dark=mix(.68,1.,smoothstep(-.02,.08,hit.uv.y));
+  color=softLitGW(bark,n,pos,softSunGW(pos,hit.n),0.)*dark;
+ }else if hit.kind==8u{
+  let fine=1.-smoothstep(.002,.008,hit.t*1.04/max(1.,camera.resolution.y));
+  let at=hit.uv-vec2f(.035,-.022);let r=length(at);let around=atan2(at.y,at.x);
+  let wobble=(foamNoise(vec2f(cos(around),sin(around))*2.6+r*7.)-.5)*.016;
+  let ringAt=(r+wobble)*62.;
+  let ring=mix(.5,smoothstep(.55,.92,fract(ringAt))*(1.-smoothstep(.92,1.,fract(ringAt))),fine);
+  var end=mix(vec3f(.55,.41,.24),vec3f(.25,.15,.075),ring*.85);
+  end*=.85+.3*foamNoise(hit.uv*38.);
+  let spoke=fine*(1.-smoothstep(.0,.055,abs(foamNoise(vec2f(around*4.5,r*5.))-.5)))*smoothstep(.04,.1,r)*step(.55,foamNoise(vec2f(around*2.2,3.)));
+  end=mix(end,vec3f(.06,.035,.02),spoke*.8);
+  end=mix(end,vec3f(.16,.1,.06),smoothstep(softStumpTop-.03,softStumpTop-.012,length(hit.uv)));
+  color=softLitGW(end,n,pos,softSunGW(pos,n),0.);
  }else if hit.kind==4u{
   let z=hit.uv.y;let around=hit.uv.x;let ring=vec2f(cos(around),sin(around))*sqrt(max(0.,1.-z*z));
   let fine=1.-smoothstep(.0025,.009,hit.t*1.04/max(1.,camera.resolution.y));
@@ -762,11 +919,11 @@ fn softShadeHitGW(o:vec3f,d:vec3f,hit:softHit)->array<vec3f,2>{
  }else{
   if dot(n,d)>0.{n=-n;}
   var bent=refract(d,n,.75);if all(bent==vec3f(0.)){bent=d;}
-  let thick=clamp(softSlabGW(pos,bent).y,.04,.7);
+  let thick=clamp(softSlabGW(pos,bent).y*1.9,.24,.8);
   let sun=1.-.85*groveShade(pos);
   let absorb=exp(-thick*vec3f(.35,4.6,3.4));
   let toward=clamp(softSlabGW(pos,light).y,.01,.7);
-  let glow=vec3f(.86,.07,.14)*(.14+.78*exp(-toward*8.)*sun+.5*pow(saturate(dot(d,light)),3.)*exp(-thick*5.)*sun);
+  let glow=vec3f(.86,.07,.14)*(.1+.3*max(0.,dot(n,light))*sun+.1*n.y+.66*exp(-toward*8.)*sun+.5*pow(saturate(dot(d,light)),3.)*exp(-thick*5.)*sun);
   let fresnel=.035+.96*pow(1.-saturate(dot(-d,n)),5.);
   let mirror=reflect(d,n);
   var env=skyB(vec3f(mirror.x,abs(mirror.y),mirror.z));
@@ -785,7 +942,7 @@ fn softShadeHitGW(o:vec3f,d:vec3f,hit:softHit)->array<vec3f,2>{
  var b=0u;for(var k=1u;k<4u;k++){if i>=bases[k]{b=k;}}
  let rect=softLayerGW[b];let k=i-bases[b];
  let px=rect.xy+vec2u(k%rect.z,k/rect.z);
- let o=coastView[1205434u].xyz;
+ let o=coastView[cvEyeGW].xyz;
  var best=softHit(60.,vec3f(0.),vec2f(0.),0u,0.);var ray=vec3f(0.);var cover=0.;
  for(var s=0u;s<select(2u,1u,tierGW()>1u);s++){
   if s==1u&&cover>0.&&abs(dot(best.n,ray))>.4&&!(best.kind==1u&&(abs(best.uv.x)>.72||abs(best.uv.y)>.43))&&best.kind!=2u{cover=1.;break;}
@@ -794,7 +951,7 @@ fn softShadeHitGW(o:vec3f,d:vec3f,hit:softHit)->array<vec3f,2>{
   if b==0u{hit=softClothRayGW(o,d,hit,false);}
   else if b==1u{hit=softJellyRayGW(o,d,hit,false,false);}
   else{hit=softNutRayGW(b-2u,o,d,hit);}
-  if hit.kind!=0u{cover+=.5;if hit.t<best.t{best=hit;ray=d;}}}
+  if hit.kind!=0u{cover+=select(.5,1.,tierGW()>1u);if hit.t<best.t{best=hit;ray=d;}}}
  var word=vec4u(0u,0u,0u,bitcast<u32>(1e9));
  if best.kind!=0u{
   let shade=softShadeHitGW(o,ray,best);
@@ -803,7 +960,106 @@ fn softShadeHitGW(o:vec3f,d:vec3f,hit:softHit)->array<vec3f,2>{
  softLayerGW[softPixAt+i]=word;}
 
 fn softOverGW(base:vec4f,px:vec2u,uv:vec2f,scene:f32)->vec4f{return base;}
+
+fn softSubmergedGW(p:vec3f,r:f32)->f32{let w=softGroundGW(p.xz);if w.y<=.01{return 0.;}return clamp((w.x+w.y-(p.y-r))/(2.*r),0.,1.);}
+fn softSettledGW()->bool{return softGW[softST+8u].x>60.;}
+fn softCountGW(at:u32,strength:f32){if softSettledGW(){softHearGW[at]=vec4f(softHearGW[at].x+1.,strength,softHearGW[at].zw);}}
+fn softStirPutGW(b:u32,at:vec2f,radius:f32,bob:f32,drift:vec2f,sunk:f32,burst:f32){
+ let was=softGW[softST+4u+b].x*exp(-softDtGW()*6.);let now=max(was,burst);softGW[softST+4u+b]=vec4f(select(now,0.,now<.02));
+ softStirGW[2u*b]=vec4f(at,radius,bob);softStirGW[2u*b+1u]=vec4f(drift,sunk,softGW[softST+4u+b].x);}
+fn softTellSumGW(lane:u32,at:u32,vel:u32,count:u32){
+ var p=vec3f(0.);var v=vec3f(0.);var wetAt=vec3f(0.);var wetV=vec3f(0.);var wet=0.;var square=0.;
+ for(var i=lane;i<count;i+=64u){
+  let q=softGW[at+i].xyz;let u=softGW[vel+i].xyz;p+=q;v+=u;square+=dot(u,u);
+  let ground=softGroundGW(q.xz);if ground.y>.01&&q.y<ground.x+ground.y+.01{wetAt+=q;wetV+=u;wet+=1.;}}
+ softSumGW[lane*4u]=vec4f(p,wet);softSumGW[lane*4u+1u]=vec4f(v,square);softSumGW[lane*4u+2u]=vec4f(wetAt,0.);softSumGW[lane*4u+3u]=vec4f(wetV,0.);}
+fn softTellClumpGW(b:u32,count:u32,radius:f32){
+ var p=vec4f(0.);var v=vec4f(0.);var wetAt=vec3f(0.);var wetV=vec3f(0.);
+ for(var k=0u;k<64u;k++){p+=softSumGW[k*4u];v+=softSumGW[k*4u+1u];wetAt+=softSumGW[k*4u+2u].xyz;wetV+=softSumGW[k*4u+3u].xyz;}
+ let wet=p.w;let centroid=p.xyz/f32(count);let mean=v.xyz/f32(count);let spread=sqrt(max(0.,v.w/f32(count)-dot(mean,mean)));
+ let was=softGW[softST+b];let held=softGW[0].y==f32(b+1u);
+ let jerk=length(mean-was.xyz);let sunk=wet/f32(count);
+ softHearGW[2u*b]=vec4f(centroid,spread+select(length(mean)*.35,0.,b==1u));
+ let hit=2u*b+1u;
+ if jerk>select(.1,.42,b==1u)&&!held{softCountGW(hit,jerk*select(8.,1.,b==1u));}
+ var burst=0.;
+ if sunk>.02&&was.w<=.001&&mean.y<-.25&&softSettledGW(){let strength=-mean.y+sunk*2.;burst=min(1.,strength*.5);
+  softHearGW[hit]=vec4f(softHearGW[hit].xy,softHearGW[hit].z+1.,strength);}
+ softGW[softST+b]=vec4f(mean,sunk);
+ var centre=centroid;var drift=mean;if wet>0.{centre=wetAt/wet;drift=wetV/wet;}
+ softStirPutGW(b,centre.xz,radius,clamp(drift.y,-1.2,1.2),drift.xz,min(1.,sunk*select(2.5,1.6,b==1u)),burst);}
+fn softTellStillGW(b:u32){softHearGW[2u*b]=vec4f(softHearGW[2u*b].xyz,0.);softStirPutGW(b,vec2f(0.),.24,0.,vec2f(0.),0.,0.);}
+fn softTellNutGW(k:u32){
+ let p=softGW[8u+3u*k].xyz;let v=softGW[9u+3u*k].xyz;let was=softGW[softST+2u+k];
+ let base=4u+3u*k;let sunk=softSubmergedGW(p,softNutR);let held=softGW[0].y==3.+f32(k);
+ let change=v-was.xyz-vec3f(0.,-9.81*softDtGW(),0.);let dv=length(change);
+ let g=softGroundGW(p.xz).x;let onGround=p.y-g<softNutR*softSit+.02;
+ let rolling=select(0.,length(v.xz),onGround&&sunk<.2&&!held);
+ softHearGW[base]=vec4f(p,rolling);
+ if dv>.35&&!held&&sunk<.3&&softSettledGW(){
+  var surface=0.;
+  if distance(p.xz,softStumpAt)<softStumpLow+softNutR+.04||(abs(softRackLocalGW(p).x)<softNutR+.08&&abs(softRackLocalGW(p).z)<softRailHalf+.12){surface=1.;}
+  if distance(p,softGW[8u+3u*(1u-k)].xyz)<2.*softNutR+.03{surface=2.;}
+  softHearGW[base+1u]=vec4f(softHearGW[base+1u].x+1.,dv,surface,0.);}
+ var burst=0.;
+ if was.w<=0.&&sunk>0.&&v.y<-.4&&softSettledGW(){burst=min(1.,length(v)*.45);softHearGW[base+2u]=vec4f(softHearGW[base+2u].x+1.,length(v),0.,0.);}
+ softGW[softST+2u+k]=vec4f(v,sunk);
+ softStirPutGW(2u+k,p.xz,.15,clamp(v.y,-1.2,1.2),v.xz,select(0.,min(1.,sunk*1.6),sunk<.999||p.y>g+.3),burst);}
+@compute @workgroup_size(64) fn softTellGW(@builtin(local_invocation_index) lane:u32){
+ let on=softOnGW()&&softGW[0].x>=1.&&softGW[23].x==0.;
+ let cloth=on&&softGW[23].y>0.;let jelly=on&&softGW[23].z>0.;
+ if cloth{softTellSumGW(lane,softCP,softCV,softCN);}
+ workgroupBarrier();
+ if lane==0u&&cloth{softTellClumpGW(0u,softCN,.24);}
+ workgroupBarrier();
+ if jelly{softTellSumGW(lane,softJP,softJV,softJN);}
+ workgroupBarrier();
+ if lane==0u{
+  if on{
+   softGW[softST+8u].x=min(softGW[softST+8u].x+1.,1000.);
+   if !cloth{softTellStillGW(0u);}
+   if jelly{softTellClumpGW(1u,softJN,.24);}else{softTellStillGW(1u);}
+   softTellNutGW(0u);softTellNutGW(1u);}
+  else{for(var k=0u;k<8u;k++){softStirGW[k]=vec4f(0.);}
+   for(var k=0u;k<9u;k++){softGW[softST+k]=vec4f(0.);}
+   softGW[softST+2u]=vec4f(softGW[9].xyz,0.);softGW[softST+3u]=vec4f(softGW[12].xyz,0.);}}}
 `
+
+export const options={props:{shader:`
+fn softPropsGW()->bool{return true;}
+fn softStirRippleGW(p:vec2f)->f32{
+ var drive=0.;
+ for(var b=0u;b<4u;b++){
+  let a=softStirGW[2u*b];let c=softStirGW[2u*b+1u];if c.z<=0.&&c.w<=0.{continue;}
+  let d=p-a.xy;let l=length(d);let q=l/a.z;if q>=1.7{continue;}
+  let out_=d/max(l,.001);let rim=exp(-6.*(q-.8)*(q-.8));
+  drive+=c.z*(a.w*24.*exp(-2.5*q*q)-a.w*11.*rim+dot(c.xy,out_)*18.*rim)+c.w*16.*(rim-1.4*exp(-4.*q*q));}
+ return drive;}
+fn softStirKickGW(p:vec2f,a:vec4f,dt:f32)->vec4f{
+ var out_=a;if a.x<=.003{return a;}
+ for(var b=0u;b<4u;b++){
+  let at=softStirGW[2u*b];let c=softStirGW[2u*b+1u];if c.z<=0.&&c.w<=0.{continue;}
+  let d=p-at.xy;let r=max(at.z,.16);let q2=dot(d,d)/(r*r);if q2>4.{continue;}
+  let w=exp(-q2*1.4);let flow=out_.yz/max(a.x,.03);
+  let drag=(c.xy-flow)*c.z*min(.5,5.*dt);
+  let shove=d/r*(c.w*min(.5,9.*dt)*1.4-at.w*c.z*min(.5,4.*dt));
+  out_=vec4f(out_.x,out_.yz+(drag+shove)*w*min(.32,a.x),out_.w);}
+ return out_;}
+fn softStirFoamGW(p:vec2f)->f32{
+ var foam=0.;
+ for(var b=0u;b<4u;b++){
+  let a=softStirGW[2u*b];let c=softStirGW[2u*b+1u];if c.z<=0.&&c.w<=0.{continue;}
+  let d=p-a.xy;let q=length(d)/a.z;if q>=2.{continue;}
+  foam+=c.w*exp(-3.*(q-.7)*(q-.7))+c.z*smoothstep(.45,1.4,length(c.xy))*exp(-2.*q*q)*.35;}
+ return min(1.,foam);}
+fn softStirWakeGW(p:vec2f)->f32{
+ var wake=0.;
+ for(var b=0u;b<4u;b++){
+  let a=softStirGW[2u*b];let c=softStirGW[2u*b+1u];if c.z<=0.&&c.w<=0.{continue;}
+  let d=p-a.xy;let q2=dot(d,d)/(a.z*a.z);if q2>2.5{continue;}
+  wake=max(wake,exp(-q2*2.)*min(1.,smoothstep(.3,1.3,length(c.xy))*c.z*.8+c.w));}
+ return wake;}
+`}}
 
 export const variants={softVisible:{storage:9,shader:`
 fn softCapableGW()->bool{return true;}
@@ -813,12 +1069,18 @@ fn softShadeGW(q:vec3f)->vec3f{
  let jelly=softMapReadGW(1u,q.xz);
  if jelly>0.{shade*=mix(vec3f(1.),vec3f(.78,.54,.56),jelly);}
  let sun=normalize(treeLight);
+ let stump=vec3f(softStumpAt.x,q.y,softStumpAt.y)-q;
+ if dot(stump,stump)<1.4{
+  let flat_=normalize(sun.xz);let along=clamp(dot(stump.xz,flat_),0.,softStumpH*length(sun.xz)/max(sun.y,.1));
+  let off=length(stump.xz-flat_*along);
+  shade*=1.-.5*(1.-smoothstep(softStumpTop*.82,softStumpTop*1.14,off));
+  shade*=1.-.34*(1.-smoothstep(softStumpLow*.9,softStumpLow*1.75,length(stump.xz)));}
  for(var k=0u;k<2u;k++){
   let ball=softLayerGW[8u+k];let c=bitcast<vec4f>(ball).xyz;let d=c-q;
   if dot(d,d)>1.{continue;}
   let along=dot(d,sun);let off=length(d-sun*max(along,0.));
   shade*=1.-.5*(1.-smoothstep(softNutR*.75,softNutR*1.25,off));
-  shade*=1.-.35*(1.-smoothstep(softNutR*.4,softNutR*1.9,length(d)));}
+  shade*=1.-.42*(1.-smoothstep(softNutR*.4,softNutR*1.7,length(d)));}
  return shade;}
 fn softOverGW(base:vec4f,px:vec2u,uv:vec2f,scene:f32)->vec4f{
  if !softOnGW()||softLayerGW[5].x==0u{return base;}
@@ -835,7 +1097,7 @@ fn softOverGW(base:vec4f,px:vec2u,uv:vec2f,scene:f32)->vec4f{
  if count==0u{return base;}
  let plant=textureSampleLevel(groveView,nearestSampler,uv,0.).w;
  let foliage=select(1e5,plant,plant>.01&&plant<179.);
- let eye=coastView[1205434u].xyz;let r=viewRay(uv);
+ let eye=coastView[cvEyeGW].xyz;let r=viewRay(uv);
  let vignette=1.-.24*dot(uv-.5,uv-.5);
  var out_=base.rgb;
  for(var k=0u;k<count;k++){
@@ -850,10 +1112,12 @@ fn softOverGW(base:vec4f,px:vec2u,uv:vec2f,scene:f32)->vec4f{
 
 export const passes=[
 {sim:true,shader:'softWakeGW',count:1},
+{sim:true,shader:'softHeightGW',count:4096,indirect:['softArgsGW',60]},
 {sim:true,shader:'softClothGW',count:256,indirect:['softArgsGW',0]},
 {sim:true,shader:'softJellyGW',count:256,indirect:['softArgsGW',12]},
 {sim:true,shader:'softRefitGW',count:256,indirect:['softArgsGW',24]},
 {sim:true,shader:'softShadowMapGW',count:7360,indirect:['softArgsGW',36],every:[2,2,1]},
+{sim:true,shader:'softTellGW',count:64},
 {shader:'softPrepareGW',count:1},
 {shader:'softTraceGW',count:64,indirect:['softArgsGW',48]},
 ]

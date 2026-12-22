@@ -40,12 +40,10 @@ test('two rooms share digs, reset, damage and figures through the game glue', { 
   globalThis.NostrTools = new Function(await readFile(new URL('../vendor/nostr-tools/nostr.bundle.js', import.meta.url), 'utf8') + ';return NostrTools')();
   const { WebSocketServer } = createRequire(wireweave + '/package.json')('ws');
   const { joinRoom } = await import('../net/room.js');
-  const { trees } = await import('../game/walk.js');
-  trees.push({});
   const relay = createEphemeralRelay({ WebSocketServer });
   await new Promise(done => relay.wss.once('listening', done));
   const player = (x, digging) => {
-    const state = { x, z: 6, digging, reset: 0 };
+    const state = { x, z: 6, digging, reset: 0, bus: null };
     const seen = { brushes: [], wipes: 0, strikes: [] };
     const front = {
       shiftSpawn: () => {},
@@ -53,9 +51,12 @@ test('two rooms share digs, reset, damage and figures through the game glue', { 
       netState: () => ({ digging: state.digging, reset: state.reset }),
       pose: () => ({ x: state.x, z: state.z, yaw: 0.5, tilt: 0.1 }),
     };
-    const fell = { chop: view => seen.strikes.push(['chop', view]), ignite: view => seen.strikes.push(['ignite', view]) };
-    const read = async () => new Float32Array([7, 8, -1, 0]).buffer;
-    return { state, seen, room: joinRoom({ name: 'cove', relay: relay.url, front, fell, read }) };
+    const fell = {
+      connect: bus => { state.bus = bus; },
+      ingest: event => { if (event.bytes) seen.strikes.push(event); },
+      replace: () => {},
+    };
+    return { state, seen, room: joinRoom({ name: 'cove', relay: relay.url, front, fell }) };
   };
   const a = player(0, 0), b = player(3, 0);
   const sim = { run: true, dt: 1 / 60 };
@@ -65,18 +66,21 @@ test('two rooms share digs, reset, damage and figures through the game glue', { 
   const poured = () => b.seen.brushes.reduce((sum, brush) => sum + brush[2], 0);
   try {
     await until(() => a.room.api.players().length === 1 && b.room.api.players().length === 1 && flags.has('peers'));
-    a.state.digging = -1;
-    await new Promise(done => setTimeout(done, 1200));
-    a.state.digging = 0;
+    for (let i = 0; i < 5; i++) a.state.bus.emit('dig', { x: 7, z: 8, tilt: -1, power: 25 });
     await new Promise(done => setTimeout(done, 1500));
     assert.ok(a.seen.brushes.length === 0, 'own digs are not applied twice');
-    assert.ok(poured() < -0.8 && poured() > -2, 'remote sand moved for about as long as it was dug: ' + poured());
+    assert.ok(poured() < -0.8 && poured() > -2, 'remote sand moved for as long as it was dug: ' + poured());
     assert.deepEqual(b.seen.brushes[0].slice(0, 2), [7, 8]);
-    a.room.strike({ chopNow: true, igniteNow: true }, { x: 1, z: 2, yaw: 1, tilt: 0.2 });
+    const bytes = Uint8Array.from({ length: 16 }, (_, i) => i * 7 + 1);
+    a.state.bus.emit('damage', { x: 1, z: 2, yaw: 1, tilt: 0.2, bytes });
+    a.state.bus.emit('ignite', { x: 1, z: 2, yaw: 1, tilt: 0.2, bytes });
     await until(() => b.seen.strikes.length === 2);
-    assert.equal(b.seen.strikes[0][1].x, 1);
+    assert.equal(b.seen.strikes[0].x, 1);
+    assert.deepEqual(b.seen.strikes[0].bytes, bytes);
+    assert.ok(b.seen.strikes[0].time < b.seen.strikes[1].time);
     const wipes = b.seen.wipes;
     a.state.reset = 1;
+    a.state.bus.emit('reset');
     await until(() => b.seen.wipes === wipes + 1);
     a.state.reset = 0;
     assert.equal(a.room.api.hash(), b.room.api.hash());

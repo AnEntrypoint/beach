@@ -63,12 +63,13 @@ export function createFire(inst,toWorld){
 }
 
 export function placeFire(f,toWorld){
+ const box=f.box=[Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity]
  for(let at=0;at<FIRE_CELLS;at++){
   const i=at%NX,j=Math.floor(at/NX)%NY,k=Math.floor(at/(NX*NY))
   const s=(j+.5)/NY,out=[0,f.y0+(j+.5)*f.dy,0]
   for(let a=0;a<2;a++){const c=f.axis[a],u=((a?k:i)+.5)*2/(a?NZ:NX)-1;out[a*2]=c[0]+c[1]*s+c[2]*s*s+Math.sign(u)*u*u*f.reach[a]}
   const p=toWorld(out)
-  f.world[at*3]=Math.round(p[0]*1000);f.world[at*3+1]=Math.round(p[1]*1000);f.world[at*3+2]=Math.round(p[2]*1000)
+  for(let a=0;a<3;a++){const mm=f.world[at*3+a]=Math.round(p[a]*1000);box[a]=Math.min(box[a],mm);box[a+3]=Math.max(box[a+3],mm)}
  }
  return f
 }
@@ -97,12 +98,25 @@ export function heatCells(inst,centre,radius,heat){
  return found
 }
 
-export function radiate(inst,centre,radius,heat){
- const f=inst.fire
+export function radiate(inst,hits,radius){
+ const f=inst.fire,{box,world,fuel}=f,near=[],r2=radius*radius
+ for(let n=0;n<hits.length;n+=4){
+  let gap=0
+  for(let a=0;a<3;a++){const past=Math.max(box[a]-hits[n+a],0,hits[n+a]-box[a+3]);gap+=past*past}
+  if(gap<r2)near.push(hits[n],hits[n+1],hits[n+2],hits[n+3])
+ }
+ if(!near.length)return
  for(let at=0;at<FIRE_CELLS;at++){
-  if(!f.fuel[at]||distance2(f,at,centre)>=radius*radius)continue
-  f.heat[at]=Math.min(1600,f.heat[at]+heat)
-  f.warm=true
+  if(!fuel[at])continue
+  const x=world[at*3],y=world[at*3+1],z=world[at*3+2]
+  let heat=f.heat[at]
+  for(let n=0;n<near.length&&(heat<1600||!f.warm);n+=4){
+   const dx=x-near[n],dy=y-near[n+1],dz=z-near[n+2]
+   if(dx*dx+dy*dy+dz*dz>=r2)continue
+   heat=Math.min(1600,heat+near[n+3])
+   f.warm=true
+  }
+  f.heat[at]=heat
  }
 }
 
