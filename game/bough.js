@@ -1,8 +1,8 @@
 import {plantPack} from './groveData.js'
 import {placedData} from './placement.js'
 import {fellBuffers,fellTextures,fellShader} from './fell.js'
-export const buffers={...fellBuffers,woodPoseGW:()=>2981*16,treeBoxGW:()=>584*16,plantPlacedGW:placedData,treeMasksGW:()=>4240*16,plantPackGW:plantPack,rootStock:new Float32Array(146*12+32*24*16+146*4+1536*4+146*4+32*24*4),groveKeepGW:(stride,{tier,small})=>(16+3*(tier===0?0:small?1280*720:1920*1200))*4}
-export const textures={...fellTextures,rockFaceGW:{source:'cdn/value.ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d.jpg',small:'cdn/value.5b44ccecb78c8ce629d8ca96e16cf243ca8923ae586ff8c145b0392adae49d6c.webp',compressed:{source:'cdn/value.20d97f3ceac7893ad0ba69b70f43e517dbeb9701d9c01d665af894a49dda23bb.ktx2'},later:[59,37,21,255]},rockReliefGW:{source:'cdn/value.c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0.jpg',format:'rgba8unorm',small:'cdn/value.aba1c8934dcc90878f3da782693b50cecc216e0197c3334921ce511d746d00d1.webp',later:[128,128,255,255]},leafSurfaceGW:{source:'cdn/value.3b7644b3b81fecb7b968f444fe1094c6ed8b6c135b9c605ce5aeb4985f0dce8c.webp',small:'cdn/value.294acfeb04d32b1489d3d661f6677a8a23d43eda6f3529247b4fde49d2fefb4d.webp',compressed:{source:'cdn/value.4ee1038c68fb16abd6df316744b7a0c07c3872214c206758fc233182cfa2a66a.ktx2'},later:[22,45,5,112]},palmBark:{source:'cdn/value.1ade3320d92f727e70b421721305e403cf0730440eae480aee2d336ddd44923e.jpg',small:'cdn/value.0b189cbdc33a1f3d79b6921a00cf477a58cd5e975d50b69a824c2bb862adef2e.webp',later:[73,50,29,255]},groveView:{format:'rgba16float',size:1}}
+export const buffers={...fellBuffers,woodPoseGW:()=>2597*16,treeBoxGW:()=>584*16,plantPlacedGW:placedData,plantPackGW:plantPack,rootStock:new Float32Array(146*12+32*24*16+146*4+1536*4+146*4+32*24*4),plantTrisGW:()=>(27*8192+27*4)*4,plantListGW:()=>2*27*146*4,plantArgsGW:()=>(2*27*4+4)*4}
+export const textures={...fellTextures,rockFaceGW:{source:'cdn/value.ea48e0e47ad42c8bd312476178b1248ec66f0eb19156a26a1c222f2a40caaf2d.jpg',small:'cdn/value.5b44ccecb78c8ce629d8ca96e16cf243ca8923ae586ff8c145b0392adae49d6c.webp',compressed:{source:'cdn/value.20d97f3ceac7893ad0ba69b70f43e517dbeb9701d9c01d665af894a49dda23bb.ktx2'},later:[59,37,21,255]},rockReliefGW:{source:'cdn/value.c6423169583f31715cf0636954bad524e806848a5f2861fcea6794275f726ff0.jpg',format:'rgba8unorm',small:'cdn/value.aba1c8934dcc90878f3da782693b50cecc216e0197c3334921ce511d746d00d1.webp',later:[128,128,255,255]},leafSurfaceGW:{source:'cdn/value.3b7644b3b81fecb7b968f444fe1094c6ed8b6c135b9c605ce5aeb4985f0dce8c.webp',small:'cdn/value.294acfeb04d32b1489d3d661f6677a8a23d43eda6f3529247b4fde49d2fefb4d.webp',compressed:{source:'cdn/value.4ee1038c68fb16abd6df316744b7a0c07c3872214c206758fc233182cfa2a66a.ktx2'},later:[22,45,5,112]},palmBark:{source:'cdn/value.1ade3320d92f727e70b421721305e403cf0730440eae480aee2d336ddd44923e.jpg',small:'cdn/value.0b189cbdc33a1f3d79b6921a00cf477a58cd5e975d50b69a824c2bb862adef2e.webp',later:[73,50,29,255]},groveView:{format:'rgba16float',size:1},plantSeenGW:{format:'r32uint',size:1},plantDepthGW:{format:'depth32float',size:1},plantSunGW:{format:'depth32float',size:[768,512]}}
 const resolveShaderGW=`fn resolvePlantGW(found:PalmTrace,selectedGW:u32,weightsGW:vec3f,j:u32,orientationGW:f32,e:vec3f,r:vec3f,isLight:bool,pieceGW:u32)->PalmTrace{
  var hit=found;
  let tri=plantFaceGW(selectedGW);let v=tri[0];let da=tri[1];let db=tri[2];let at=hit.t;let det=orientationGW;
@@ -21,156 +21,86 @@ const resolveShaderGW=`fn resolvePlantGW(found:PalmTrace,selectedGW:u32,weightsG
  hit.rgb=leaf.rgb;hit.typeId=kind;hit.tone=fract(da.w)*16.*(.82+.36*rangeB.z);hit.altitude=(origin.y+at*r.y)/size;
  return hit;}
 `
-const rayShaderGW=`fn groveRay(e:vec3f,r:vec3f,isLight:bool,tile:u32,subset:u32,far_:f32)->PalmTrace{
- var selectedGW=0u;var weightsGW=vec3f(0.);var winnerGW=0u;var orientationGW=1.;
- var hit=PalmTrace(vec3f(0.),far_,vec3f(0.,1.,0.),0u,1.,0.);
- if (e.z<5.&&r.z<=0.)||(e.y<.25&&r.y<0.){return hit;}
- let start=438u+2u*tile;
- var bits=0u;var offset=0u;var orderCode=0u;var orderLeft=0u;
- var m0=vec4u(0u);var m1=vec4u(rootStock[start+1u]);
-
- if subset==1u{bits=m1.w&8190u;offset=133u;}
- else{
-  m0=vec4u(rootStock[start]);if subset==2u{m1.w&=1u;}
-  if all((m0|m1)==vec4u(0u)){return hit;}
-  let order=rootStock[3656u+tile];orderCode=u32(order.x);orderLeft=u32(order.y);}
- var j=0u;var count=0u;var i=0u;var last=0u;
-
- var deferredGW=0u;var splitGW=0u;var forksGW=0u;
- var origin=vec3f(0.);var size=1.;var turn=vec4f(0.);var rangeB=vec4f(0.);
- var o=vec3f(0.);var d=vec3f(0.);var inv=vec3f(0.);
-
- var finishedGW=false;
- let tierNow=tierGW();var lodGW=0.;
- if tierNow>0u{lodGW=select(select(1.25,3.,tierNow==2u)*1.04/controls[1].w,select(1.,2.,tierNow==2u)*.078,isLight);}
- for(var groupLeafGW=0u;groupLeafGW<44u&&!finishedGW;groupLeafGW++){
- for(var stepLeaf=0;stepLeaf<64;stepLeaf++){
- if groupLeafGW==43u&&stepLeaf>=48{break;}
- if count==0u&&i>=last&&deferredGW!=0u{i=deferredGW;last=splitGW;deferredGW=0u;}
- if count==0u&&i>=last{
- while bits==0u&&orderLeft>0u{
-  let lane=orderCode&7u;orderCode>>=3u;orderLeft-=1u;
-  bits=select(m0,m1,lane>=4u)[lane%4u];offset=lane*19u;}
- if bits==0u{finishedGW=true;break;}
- var choice=firstTrailingBit(bits);
- if !isLight&&(bits&(bits-1u))!=0u{
-
-  var rest=bits;var nearT=1e6;
-  while rest!=0u{
-   let laneGW=firstTrailingBit(rest);rest&=rest-1u;let idGW=offset+laneGW;
-   let bnd=rootStock[5192u+idGW];let center=rootStock[3u*idGW].xyz;
-   let to=vec3f(center.x,bnd.z,center.z)-e;let t=dot(to,r);
-   let radius2=dot(bnd.xy,bnd.xy);let radius=sqrt(radius2);
-   if t< -radius||t>hit.t+radius||dot(to,to)-t*t>radius2{bits&=~(1u<<laneGW);continue;}
-   let dist=t-radius;if dist<nearT{nearT=dist;choice=laneGW;}}
-  if bits==0u||nearT>hit.t{bits=0u;continue;}}
- j=offset+choice;bits&=~(1u<<choice);
- let anchor=rootStock[3u*j];origin=e-anchor.xyz;size=anchor.w;
- let boxGW=rootStock[5192u+j];let to=vec3f(origin.x,e.y-boxGW.z,origin.z);let t=-dot(to,r);let radius2=dot(boxGW.xy,boxGW.xy);let radius=sqrt(radius2);
- j+=1u;
- if t< -radius||t>hit.t+radius||dot(to,to)-t*t>radius2{continue;}
- if fellSkipOnGW&&fellAtGW(j-1u,anchor.xz)!=0u{continue;}
- turn=rootStock[3u*j-2u];rangeB=rootStock[3u*j-1u];
- o=turnLeaf(origin,turn)/size;if isLight{d=rootStock[3510u+j-1u].xyz;}else{d=turnLeaf(r,turn);}
- inv=1./select(vec3f(.000001),d,abs(d)>vec3f(.000001));
- i=u32(rangeB.x);last=u32(rangeB.y);forksGW=select(2u,0u,isLight);
- }
- if count==0u{
- let node=plantNodeGW(i);let low=node[0];let high=node[1];
- let a=(low.xyz-o)*inv;let b=(high.xyz-o)*inv;
- let nearB=min(a,b);let farB=max(a,b);
- if max(max(nearB.x,nearB.y),max(nearB.z,.025/size))>min(min(farB.x,farB.y),min(farB.z,hit.t/size)){i=u32(low.w);continue;}
- if lodGW>0.{
-  let diag=high.xyz-low.xyz;let middle=(low.xyz+high.xyz)*.5;let along=dot(middle-o,d)/dot(d,d);
-  if length(diag)*select(1.,size,isLight)<lodGW*select(along,1.,isLight){
-   let aside=o+d*along-middle;let at=along*size;
-   if dot(aside,aside)<=.09*dot(diag,diag)&&at>=.026&&at<hit.t{
-    hit.t=at;
-    if isLight{hit.typeId=j;return hit;}
-    var leafAt=i;for(var deep=0u;deep<32u&&plantNodeGW(leafAt)[1].w==0.;deep++){leafAt+=2u;}
-    selectedGW=leafAt+2u;weightsGW=vec3f(1./3.);winnerGW=j;
-    let sample=plantFaceGW(leafAt+2u);orientationGW=select(-1.,1.,dot(sample[1].xyz,cross(d,sample[2].xyz))>=0.);}
-   i=u32(low.w);continue;}}
- i+=2u;
- count=u32(high.w);
- if forksGW>0u&&count==0u{
-  let leftNode=plantNodeGW(i);let left=leftNode[0];let rightIndex=u32(left.w);
-  if rightIndex<last{
-   let rightNode=plantNodeGW(rightIndex);let right=rightNode[0];let leftHi=leftNode[1];let rightHi=rightNode[1];
-   let al=(left.xyz-o)*inv;let ah=(leftHi.xyz-o)*inv;
-   let bl=(right.xyz-o)*inv;let bh=(rightHi.xyz-o)*inv;
-   let a0=min(al,ah);let b0=min(bl,bh);let a1=max(al,ah);let b1=max(bl,bh);
-   let an=max(a0.x,max(a0.y,a0.z));let bn=max(b0.x,max(b0.y,b0.z));
-   let af=min(a1.x,min(a1.y,a1.z));let bf=min(b1.x,min(b1.y,b1.z));
-   let loT=.025/size;let hiT=hit.t/size;
-   let leftLive=max(an,loT)<=min(af,hiT);let rightLive=max(bn,loT)<=min(bf,hiT);
-
-   let escape=u32(low.w);
-   if !leftLive&&!rightLive{i=escape;forksGW=0u;continue;}
-
-   let reverse=leftLive&&rightLive&&escape==last&&bn<an&&(forksGW==2u||bf+.001<an);
-   if reverse{deferredGW=i;splitGW=rightIndex;forksGW=0u;}
-   else if leftLive&&rightLive{forksGW=0u;}
-   else if !rightLive&&escape==last{last=rightIndex;forksGW-=1u;}
-   else{forksGW-=1u;}
-   if !leftLive||reverse{i=rightIndex+2u;count=u32(rightHi.w);}else{i+=2u;count=u32(leftHi.w);}
-   if count!=0u{forksGW=0u;}
-  }
- }else{forksGW=0u;}
- continue;}
- count-=1u;
- let base=i;i+=3u;
- let tri=plantFaceGW(base);let v=tri[0];let da=tri[1];let db=tri[2];
- let p=cross(d,db.xyz);let det=dot(da.xyz,p);if abs(det)<.000000001{continue;}
- let diff=o-v.xyz;let num=dot(diff,p);if num<min(0.,det)||num>max(0.,det){continue;}let invDet=1./det;let f=num*invDet;
- let q=cross(diff,da.xyz);let g=dot(d,q)*invDet;if g<0.||f+g>1.{continue;}
- let at=dot(db.xyz,q)*size*invDet;if at<.026||at>=hit.t{continue;}
- if isLight{hit.t=at;hit.typeId=j;return hit;}
- hit.t=at;selectedGW=base;weightsGW=vec3f(1.-g-f,f,g);winnerGW=j;orientationGW=sign(det);
- }}
- if winnerGW!=0u{hit=resolvePlantGW(hit,selectedGW,weightsGW,winnerGW,orientationGW,e,r,isLight,0u);}
- return hit;}
-
-`
 const woodShaderGW=`fn cacheWoodGW(i:u32){
-
- let slab=i/1536u;let pos=i%1536u;let job=1829u+3u*slab+(pos+24u)/528u;
- let flags=u32(woodPoseGW[job].x);if flags==0u{return;}
+ let slab=i/1536u;let pos=i%1536u;
  let pixel=vec2i(i32(i32((slab%32u)*24u+pos%24u)),i32(i32((slab/32u)*64u+pos/24u)));
- var overlap=false;
- if (flags&3u)!=0u{let prev=pixel+vec2i(woodPoseGW[job].yz);
-  overlap=all(prev>=vec2i(0))&&all(prev<vec2i(768,512));
-  if overlap&&(flags&1u)!=0u{return;}}
- let idWood=woodSlotGW(pixel);let slot=cvWoodGW+idWood/2u;let channel=2u*(idWood%2u);
- if (flags&12u)==0u{coastView[slot][channel]=-132.;return;}
- let tile=u32(woodPoseGW[job].w);let uv=(vec2f(pixel)+.5)/vec2f(768.,512.);
- let plane=groveCenter()+(uv-.5)*vec2f(60.,48.);let light=normalize(treeLight);let e=vec3f(plane.x,0.,plane.y)+light*48.;
- var depthGW=-132.;
- fellSkipOnGW=fellBrokenCountGW()>0u&&textureLoad(brokenView,vec2i(0),0).w>0.;
- if (flags&4u)!=0u{
-  if overlap&&(flags&2u)!=0u{depthGW=coastView[slot][channel+1u];}
-  else{let st=groveRay(e,-light,true,tile,1u,180.);depthGW=48.-st.t;coastView[slot][channel+1u]=depthGW;}}
- if (flags&8u)!=0u{let hit=groveRay(e,-light,true,tile,2u,180.);depthGW=max(depthGW,48.-hit.t);}
- coastView[slot][channel]=depthGW;}
+ let idWood=woodSlotGW(pixel);let stored=textureLoad(plantSunGW,pixel,0);
+ coastView[cvWoodGW+idWood/2u][2u*(idWood%2u)]=select(-132.,stored*512.-64.,stored>0.);}
+`
+const drawShaderGW=`fn plantTrisBuildGW(v:u32){
+ let span=plantPackGW[v];let note=221184u+4u*v;let version=u32(plantPackGW[27].x);
+ if plantTrisGW[note]==span.x&&plantTrisGW[note+1u]==span.y&&plantTrisGW[note+2u]==version{return;}
+ var i=span.x;var n=0u;
+ while i<span.y{
+  let count=plantPackGW[i+1u].y>>24u;i+=2u;
+  for(var k=0u;k<count&&n<8192u;k++){plantTrisGW[v*8192u+n]=i+3u*k;n++;}
+  i+=3u*count;}
+ plantTrisGW[note]=span.x;plantTrisGW[note+1u]=span.y;plantTrisGW[note+2u]=version;plantTrisGW[note+3u]=n;}
+fn sunStampGW(i:u32){if i!=0u{return;}
+ let old=woodPoseGW[292u];let center=groveCenter();
+ var changed=old.w!=5.||any(old.xy!=center)||old.z!=plantVersionGW();
+ for(var j=0u;j<292u;j++){let now=rootStock[3u*(j/2u)+j%2u];if any(woodPoseGW[j]!=now){woodPoseGW[j]=now;changed=true;}}
+ if fellStampGW()>.5{for(var j=0u;j<146u;j++){if fellDirtyGW(j){changed=true;}}}
+ woodPoseGW[292u]=vec4f(center,plantVersionGW(),5.);
+ for(var job=0u;job<768u;job++){woodPoseGW[1829u+job]=vec4f(select(0.,28.,changed),0.,0.,0.);}
+ plantArgsGW[216u]=select(0u,6144u,changed);plantArgsGW[217u]=1u;plantArgsGW[218u]=1u;plantArgsGW[219u]=u32(changed);}
+fn plantDrawsGW(i:u32){if i!=0u{return;}
+ let changed=plantArgsGW[219u]!=0u;
+ let eye=eyeB();let axes=controls[9];
+ let ahead=vec3f(axes.x*axes.w,-axes.z,-axes.y*axes.w);let right=vec3f(axes.y,0.,axes.x);let up=vec3f(axes.x*axes.z,axes.w,-axes.y*axes.z);
+ let half_=vec2f(controls[0].w,1.)*.52;let slope=treeLight.xz/treeLight.y;let center=groveCenter();
+ let felled=fellBrokenCountGW()>0u;
+ var seen=array<u32,27>();var cast_=array<u32,27>();
+ for(var j=0u;j<146u;j++){
+  let kin=plantPlacedGW[292u+j];if kin.y<=kin.x{continue;}
+  let box=treeBoxGW[j];let anchor=treeBoxGW[146u+j];
+  if felled&&fellAtGW(j,anchor.xz)!=0u{continue;}
+  let variant=min(26u,u32(kin.w));let radius=length(box.xy);
+  let at=vec3f(anchor.x,box.z,anchor.z)-eye;let v=vec3f(dot(at,right),dot(at,up),dot(at,ahead));
+  if v.z>-radius&&all(abs(v.xy)<=half_*max(v.z,0.)+radius*sqrt(1.+half_*half_)){
+   plantListGW[variant*146u+seen[variant]]=j;seen[variant]++;}
+  let ground=abs(vec2f(anchor.x,anchor.z)-box.z*slope-center);
+  if changed&&all(ground<=vec2f(30.,24.)+box.x+box.y*abs(slope)){
+   plantListGW[3942u+variant*146u+cast_[variant]]=j;cast_[variant]++;}}
+ for(var variant=0u;variant<27u;variant++){
+  let corners=3u*plantTrisGW[221184u+4u*variant+3u];let first=variant*24576u;
+  let a=4u*variant;let b=108u+4u*variant;
+  plantArgsGW[a]=corners;plantArgsGW[a+1u]=seen[variant];plantArgsGW[a+2u]=first;plantArgsGW[a+3u]=0u;
+  plantArgsGW[b]=corners;plantArgsGW[b+1u]=cast_[variant];plantArgsGW[b+2u]=first;plantArgsGW[b+3u]=0u;}}
+fn plantCornerGW(base:u32,corner:u32,j:u32)->vec3f{
+ let tri=plantFaceGW(base);
+ let p=tri[0].xyz+select(vec3f(0.),tri[1].xyz,corner==1u)+select(vec3f(0.),tri[2].xyz,corner==2u);
+ let anchor=rootStock[3u*j];let turn=rootStock[3u*j+1u];
+ let h=vec2f(p.x*turn.x-p.z*turn.y,p.x*turn.y+p.z*turn.x)/dot(turn.xy,turn.xy)+turn.zw*p.y;
+ return anchor.xyz+anchor.w*vec3f(h.x,p.y,h.y);}
+struct PlantSpotGW{@builtin(position) at:vec4f,@location(0) @interpolate(flat) id:u32}
+@vertex fn plantSeenVertGW(@builtin(vertex_index) n:u32,@builtin(instance_index) k:u32)->PlantSpotGW{
+ let slot=n/3u;let base=plantTrisGW[slot];let j=plantListGW[slot/8192u*146u+k];
+ let at=plantCornerGW(base,n%3u,j)-eyeB();let axes=controls[9];
+ let ahead=vec3f(axes.x*axes.w,-axes.z,-axes.y*axes.w);let right=vec3f(axes.y,0.,axes.x);let up=vec3f(axes.x*axes.z,axes.w,-axes.y*axes.z);
+ let lens=vec2f(controls[0].w,1.)*.52;
+ return PlantSpotGW(vec4f(vec2f(dot(at,right),dot(at,up))/lens,.02,dot(at,ahead)),((j+1u)<<20u)|base);}
+@fragment fn plantSeenFragGW(spot:PlantSpotGW)->@location(0) u32{return spot.id;}
+@vertex fn plantSunVertGW(@builtin(vertex_index) n:u32,@builtin(instance_index) k:u32)->@builtin(position) vec4f{
+ let slot=n/3u;let base=plantTrisGW[slot];let j=plantListGW[3942u+slot/8192u*146u+k];
+ let at=plantCornerGW(base,n%3u,j);
+ let ground=(at.xz-at.y*treeLight.xz/treeLight.y-groveCenter())/vec2f(30.,24.);
+ let height=at.y/normalize(treeLight).y;
+ return vec4f(ground.x,-ground.y,(height+64.)/512.,1.);}
 `
 const traceShaderGW=`fn traceGrove(p:Pixel)->vec4f{
- let tile=min(vec2u(31u,23u),vec2u(p.uv*vec2f(32.,24.)));
- let bound=rootStock[5338u+tile.x+32u*tile.y];let slope=(p.uv-.5)*vec2f(controls[0].w,1.)*1.04;
- var broken=vec4f(0.,0.,0.,180.);if fellBrokenCountGW()>0u{let seen=textureLoad(brokenView,vec2i(p.px),0);if seen.w>0.{broken=seen;fellSkipOnGW=true;}}
- if any(slope<bound.xy)||any(slope>bound.zw){return broken;}
- if tierGW()==0u{return shadeGroveGW(p,tile,broken);}
- let size=vec2u(round((vec2f(p.px)+.5)/p.uv));let index=p.px.x+size.x*p.px.y;
- if index>=(arrayLength(&groveKeepGW)-16u)/3u{return shadeGroveGW(p,tile,broken);}
- let slot=16u+3u*index;let key=((groveKeepGW[0]*2654435761u)^(size.x|(size.y<<16u)))|1u;
- if groveKeepGW[slot+2u]==key{return vec4f(unpack2x16float(groveKeepGW[slot]),unpack2x16float(groveKeepGW[slot+1u]));}
- let color=shadeGroveGW(p,tile,broken);
- let front=pack2x16float(color.xy);let back=pack2x16float(color.zw);
- groveKeepGW[slot]=front;groveKeepGW[slot+1u]=back;groveKeepGW[slot+2u]=select(key,0u,wetRockGW);
- return vec4f(unpack2x16float(front),unpack2x16float(back));}
-fn shadeGroveGW(p:Pixel,tile:vec2u,broken:vec4f)->vec4f{
+ var broken=vec4f(0.,0.,0.,180.);if fellBrokenCountGW()>0u{let seen=textureLoad(brokenView,vec2i(p.px),0);if seen.w>0.{broken=seen;}}
+ let id=textureLoad(plantSeenGW,vec2i(p.px),0).x;if id==0u{return broken;}
+ let base=id&1048575u;let j=(id>>20u)-1u;
  let e=eyeB();let ray=viewRay(p.uv);
- let h=groveRay(e,ray,false,768u+tile.x+32u*tile.y,0u,broken.w);
- if h.t>=min(broken.w,179.){return broken;}
+ let anchor=rootStock[3u*j];let turn=rootStock[3u*j+1u];
+ let o=turnLeaf(e-anchor.xyz,turn)/anchor.w;let d=turnLeaf(ray,turn);
+ let tri=plantFaceGW(base);let da=tri[1].xyz;let db=tri[2].xyz;
+ let side=cross(d,db);let det=dot(da,side);if abs(det)<.000000001{return broken;}
+ let diff=o-tri[0].xyz;let across=cross(diff,da);
+ let at=dot(db,across)*anchor.w/det;if at<.026||at>=min(broken.w,179.){return broken;}
+ let f=clamp(dot(diff,side)/det,0.,1.);let g=clamp(dot(d,across)/det,0.,1.-f);
+ let h=resolvePlantGW(PalmTrace(vec3f(0.),at,vec3f(0.,1.,0.),0u,1.,0.),base,vec3f(1.-g-f,f,g),j+1u,sign(det),e,ray,false,0u);
  return shadePlantGW(h,e,ray);}
 fn shadePlantGW(h:PalmTrace,e:vec3f,ray:vec3f)->vec4f{
  let pos=e+ray*h.t;let nl=dot(h.normal,normalize(treeLight));
@@ -181,8 +111,7 @@ fn shadePlantGW(h:PalmTrace,e:vec3f,ray:vec3f)->vec4f{
  let uv=select(coord,pos.xz,abs(h.normal.y)>.68);
  let lod=clamp(log2(1.+h.t*1350./controls[1].w),0.,6.);
  if stone{
- wetRockGW=true;
- let pRock=pos*.61;
+  let pRock=pos*.61;
  let ax=abs(h.normal);let raw=ax*ax*ax*ax;let w=raw/dot(raw,vec3f(1.));
  let level=max(0.,log2(max(.1,h.t*621./controls[1].w)));
  var cx=vec3f(0.);var nx=vec2f(0.);if w.x>0.{cx=textureSampleLevel(rockFaceGW,repeatSampler,pRock.zy,level).rgb;nx=textureSampleLevel(rockReliefGW,repeatSampler,pRock.zy,level).xy*2.-1.;}
@@ -240,10 +169,6 @@ fn plantSkinGW(i:u32)->mat2x4f{
   vec4f(unpack2x16unorm(b.x).x*48.,f32(b.x>>16u),f32(b.y&65535u),f32(b.y>>16u)));}
 var<storage,read> rootStock:array<vec4f>;
 
-fn groveFrame()->mat3x3f{
- let f=vec3f(controls[9].x,0.,-controls[9].y);let up=vec3f(0.,1.,0.);
- return transpose(mat3x3f(vec3f(-f.z,0.,f.x),-f*controls[9].z-up*controls[9].w,f*controls[9].w-up*controls[9].z));}
-
 fn groveVariant(j:u32,seed:f32)->u32{
  if j>=134u{return 15u+j-134u;}
  var variant=j%5u;
@@ -265,118 +190,9 @@ fn plantBoxGW(old:vec4f,id:u32,dt:f32)->vec4f{
  let y=anchor.y+h*scale;
  let felled=select(0.,2.*dy+.2,(fellAtGW(j,anchor.xz)&2u)!=0u);
 return vec4f((radius+felled)*scale,dy*scale,y,scale);}
-fn groveBin(index:u32)->vec4f{
- let tile=(index/2u)%768u;let shadow=index<1536u;
- let halfTile=.5/vec2f(32.,24.);
- let uv=(vec2f(f32(f32(tile%32u)),f32(f32(tile/32u)))+.5)*2.*halfTile;
- let center=groveCenter()+(uv-.5)*vec2f(60.,48.);
- let pad=halfTile*vec2f(60.,48.)+.14;
- let eye=eyeB();let frame=groveFrame();let width=vec2f(controls[0].w,1.)*1.04;
- let slope=(uv-.5)*width;let spread=halfTile*width;
- if shadow{
-
- let base=vec3f(center.x,0.,center.y)-eye;
- let v=frame*base;let dir=frame*(treeLight/treeLight.y);
- let margin=length(pad)*(1.+.5*width);
-
- let edge=vec4f(.5*width*v.z+margin+v.xy,.5*width*v.z+margin-v.xy);
- let slopeY=vec4f(.5*width*dir.z+dir.xy,.5*width*dir.z-dir.xy);
- let entering=select(vec4f(-100.),-edge/max(vec4f(.000001),slopeY),slopeY>vec4f(.000001));
- let leaving=select(vec4f(100.),-edge/min(vec4f(-.000001),slopeY),slopeY<vec4f(-.000001));
- let low=max(-3.,max(max(entering.x,entering.y),max(entering.z,entering.w)));
- let high=min(22.,min(min(leaving.x,leaving.y),min(leaving.z,leaving.w)));
- if low>high{return vec4f(0.);}
- }
- var masks=vec4u(0u);
- for(var k=0u;k<76u;k++){
- let j=k+76u*(index%2u);if j>=146u{break;}
- let box=treeBoxGW[j];let xz=treeBoxGW[146u+j].xz;let radius=box.x;let dy=box.y;let y=box.z;
- if shadow{
- let delta=abs(center-xz+y*treeLight.xz/treeLight.y);
- if any(delta>pad+radius+dy*abs(treeLight.xz/treeLight.y)){continue;}
- }else{
- let v=frame*(vec3f(xz.x,y,xz.y)-eye);let r=length(box.xy);
- if v.z< -r||any(abs(v.xy-v.z*slope)>spread*max(v.z,0.)+r*(1.+abs(slope)+spread)){continue;}
- }
- masks[k/19u]|=1u<<(k%19u);
- }
- return vec4f(masks);}
-var<storage,read> treeMasksGW:array<vec4f>;
-
-fn branchRectGW(id:u32)->vec4f{
- let j=id/8u;let turn=treeBoxGW[292u+j];let anchor=treeBoxGW[146u+j];
- let dir=treeBoxGW[438u+j];var node=u32(dir.x);
- if dir.y<=dir.x{return vec4f(1e7,1e7,-1e7,-1e7);}
- for(var bit=2u;bit!=0u;bit>>=1u){
-  if plantNodeGW(node)[1].w!=0.{break;}
-  let left=node+2u;node=select(left,u32(plantNodeGW(left)[0].w),(id&bit)!=0u);}
- let found=plantNodeGW(node);var lo=found[0].xyz;var hi=found[1].xyz;
- if (fellAtGW(j,anchor.xz)&2u)!=0u{let span=fellBoundsGW(j,lo,hi);lo=span[0];hi=span[1];}
- let mid=(lo+hi)*(.5*anchor.w);let ext=(hi-lo)*(.5*anchor.w);
-
- let a=turn.xy/dot(turn.xy,turn.xy);let b=vec2f(-a.y,a.x);
- let xz=anchor.xz+a*mid.x+b*mid.z+turn.zw*mid.y;let h=anchor.y+mid.y;
- if (id&4u)==0u{
-  let slope=treeLight.xz/treeLight.y;let c=xz-h*slope;
-  let span=abs(a)*ext.x+abs(b)*ext.z+abs(turn.zw-slope)*ext.y+.004;
-  return vec4f(c-span,c+span);}
- let frame=groveFrame();let c=frame*(vec3f(xz.x,h,xz.y)-eyeB());
- let span=abs(frame*vec3f(a.x,0.,a.y))*ext.x+abs(frame*vec3f(b.x,0.,b.y))*ext.z+
-   abs(frame*vec3f(turn.z,1.,turn.w))*ext.y+.004;
- let nearZ=c.z-span.z;let farZ=c.z+span.z;
- if farZ<0.{return vec4f(1e7,1e7,-1e7,-1e7);}
- if nearZ<=.001{return vec4f(-1e7,-1e7,1e7,1e7);}
- let low=c.xy-span.xy;let high=c.xy+span.xy;
- return vec4f(min(low/nearZ,low/farZ),max(high/nearZ,high/farZ));}
-fn masksOnceGW(old:vec4f,i:u32,dt:f32)->vec4f{
- if i>=3072u{return branchRectGW(i-3072u);}
- return groveBin(i);}
-fn trimGroveGW(i:u32)->vec4f{
- var masks=vec4u(treeMasksGW[i]);if all(masks==vec4u(0u)){return vec4f(0.);}
- let tile=(i/2u)%768u;let light=i<1536u;
- let dims=select(vec2f(controls[0].w,1.)*1.04,vec2f(60.,48.),light);
- let halfTile=.5/vec2f(32.,24.);let extent=halfTile*dims+.0001;
- let center=((vec2f(f32(f32(tile%32u)),f32(f32(tile/32u)))+.5)*2.*halfTile-.5)*dims+select(vec2f(0.),groveCenter(),light);
- let low=center-extent;let high=center+extent;
- for(var lane=0u;lane<4u;lane++){
-  var bits=masks[lane];while bits!=0u{
-   let pos=firstTrailingBit(bits);bits&=bits-1u;
-   let j=(i%2u)*76u+lane*19u+pos;let start=3072u+8u*j+select(4u,0u,light);
-   var keepBranch=false;
-   for(var child=0u;child<4u;child++){
-    let rect=treeMasksGW[start+child];
-    if all(rect.xy<=high)&&all(rect.zw>=low){keepBranch=true;break;}}
-   if !keepBranch{masks[lane]&=~(1u<<pos);}}}
- return vec4f(masks);}
-fn tileRectGW(tile:u32)->vec4f{
- let dims=vec2f(controls[0].w,1.)*1.04;let halfTile=.5/vec2f(32.,24.);let extent=halfTile*dims+.0001;
- let center=((vec2f(f32(tile%32u),f32(tile/32u))+.5)*2.*halfTile-.5)*dims;
- let low=center-extent;let high=center+extent;
- var bound=vec4f(1e7,1e7,-1e7,-1e7);
- for(var side=0u;side<2u;side++){let masks=vec4u(treeMasksGW[1536u+tile*2u+side]);
-  for(var lane=0u;lane<4u;lane++){var bits=masks[lane];while bits!=0u{
-   let j=side*76u+lane*19u+firstTrailingBit(bits);bits&=bits-1u;
-   for(var child=0u;child<4u;child++){
-    let rect=treeMasksGW[3076u+8u*j+child];
-    if all(rect.xy<=high)&&all(rect.zw>=low){bound=vec4f(min(bound.xy,max(rect.xy,low)),max(bound.zw,min(rect.zw,high)));}}}}}
- return bound;}
 fn plantRoots(old:vec4f,id:u32,dt:f32)->vec4f{
- if id>=5338u{return tileRectGW(id-5338u);}
- if id>=5192u{return treeBoxGW[id-5192u];}
- if id>=3656u{
-  let tile=id-3656u;let eye=eyeB();let frame=groveFrame();var depth=array<f32,8>(1e5,1e5,1e5,1e5,1e5,1e5,1e5,1e5);
-  for(var side=0u;side<2u;side++){let masks=vec4u(treeMasksGW[tile*2u+side]);
-   for(var k=0u;k<4u;k++){var bits=masks[k];let n=4u*side+k;
-    while bits>0u{let j=n*19u+firstTrailingBit(bits);bits&=bits-1u;let box=treeBoxGW[j];let p=treeBoxGW[146u+j].xz;
-     let center=vec3f(p.x,box.z,p.y);let dist=select((frame*(center-eye)).z,-dot(center,normalize(treeLight)),tile<768u);
-     depth[n]=min(depth[n],dist-length(box.xy));}}}
-  var code=0u;var count=0u;
-  for(var n=0u;n<8u;n++){var best=1e5;var which=0u;
-   for(var k=0u;k<8u;k++){if depth[k]<best{best=depth[k];which=k;}}
-   if best>=1e5{break;}depth[which]=1e5;code|=which<<(3u*n);count++;}
-  return vec4f(f32(code),f32(count),0.,0.);}
- if id>=3510u{let j=id-3510u;return vec4f(turnLeaf(-normalize(treeLight),treeBoxGW[292u+j]),treeBoxGW[j].z);}
- if id>=438u{return trimGroveGW(id-438u);}
+ if id>=5192u&&id<5338u{return treeBoxGW[id-5192u];}
+ if id>=438u{return old;}
  return treeBoxGW[146u*(1u+id%3u)+id/3u];}
 fn turnLeaf(v:vec3f,turn:vec4f)->vec3f{
  let h=v.xz-turn.zw*v.y;
@@ -403,69 +219,20 @@ fn leafInk(kind:u32,uv:vec2f,lod:f32)->vec4f{
 struct PalmTrace{ rgb:vec3f, t:f32, normal:vec3f, typeId:u32, tone:f32, altitude:f32 }
 
 var<storage,read_write> woodPoseGW:array<vec4f>;
-fn rememberWoodGW(i:u32){if i<292u{woodPoseGW[i]=rootStock[3u*(i/2u)+i%2u];}
- if i==292u{woodPoseGW[i]=vec4f(groveCenter(),plantVersionGW(),5.);}
- if i>=293u&&i<1829u{let k=i-293u;woodPoseGW[i]=rootStock[438u+k];
-  if k%2u==0u{let slot=2597u+k/4u;let lane=k%4u;let order=rootStock[3656u+k/2u];woodPoseGW[slot][lane]=order.x;woodPoseGW[slot][lane+1u]=order.y;}}}
+var<storage,read_write> plantTrisGW:array<u32>;
+var<storage,read_write> plantListGW:array<u32>;
+var<storage,read_write> plantArgsGW:array<u32>;
 fn stoneNGW(x:f32)->vec3f{
  let code=u32(x);let o=(vec2f(f32(code&255u),f32(code>>8u))-128.)/127.;
  var n=vec3f(o,1.-abs(o.x)-abs(o.y));
  if n.z<0.{n=vec3f((1.-abs(n.yx))*select(vec2f(-1.),vec2f(1.),n.xy>=vec2f(0.)),n.z);}
  return normalize(n);}
-${resolveShaderGW}${rayShaderGW}
+${resolveShaderGW}${drawShaderGW}
 const treeLight=vec3f(.288,.61,-1.);
 
 fn groveCenter()->vec2f{return round(vec2f(controls[2].x,max(28.,controls[2].y))*vec2f(12.8,512./48.))/vec2f(12.8,512./48.);}
 fn woodSlotGW(j:vec2i)->u32{let dim=vec2i(768,512);let offset=vec2i(round(groveCenter()*vec2f(12.8,512./48.)));let k=((j+offset)%dim+dim)%dim;return u32(k.x+768*k.y);}
 
-fn sunCornerGW(tile:vec2i)->vec2i{return vec2i(tile.x*24,(tile.y*64+1)/3);}
-fn sunTileGW(pixel:vec2i)->vec2i{return vec2i(pixel.x/24,(pixel.y*3+1)/64);}
-fn savedOrderGW(prev:u32)->vec2f{let pair=woodPoseGW[2597u+prev/2u];return select(pair.xy,pair.zw,prev%2u!=0u);}
-var<storage,read_write> groveKeepGW:array<u32>;
-fn stampGroveGW(){
- let eye=eyeB();let axes=controls[9];
- var seen=array<f32,13>(eye.x,eye.y,eye.z,axes.x,axes.y,axes.z,axes.w,controls[0].w,controls[1].w,controls[2].x,controls[2].y,plantVersionGW(),fellStampGW());
- var moved=groveKeepGW[0]==0u;
- for(var k=0u;k<13u;k++){let word=bitcast<u32>(seen[k]);if groveKeepGW[1u+k]!=word{groveKeepGW[1u+k]=word;moved=true;}}
- for(var i=0u;i<292u&&!moved;i++){moved=any(woodPoseGW[i]!=rootStock[3u*(i/2u)+i%2u]);}
- if moved{groveKeepGW[0]+=1u;}}
-fn shadowTestGW(tile:u32){
- if tile==0u&&tierGW()>0u{stampGroveGW();}
- let old=woodPoseGW[292u];let shift=vec2i(round((groveCenter()-old.xy)*vec2f(12.8,512./48.)));
- let xy=vec2i(i32(tile%32u),i32(tile/32u));let dim=vec2i(768,512);
- let lo=sunCornerGW(xy)+shift;let hi=sunCornerGW(xy+1)+shift;
- let inside=all(lo>=vec2i(0))&&all(hi<=dim);
- let valid=old.z==plantVersionGW()&&old.w==5.&&all(hi>vec2i(0))&&all(lo<dim);
- let a=rootStock[438u+tile*2u];let b=rootStock[439u+tile*2u];
- let rocks=u32(b.w)&8190u;let moving=any(a!=vec4f(0.))||any(b.xyz!=vec3f(0.))||(u32(b.w)&1u)!=0u;
- var staticValid=valid&&rocks!=0u;var reuse=valid;
- if valid{
-  let first=sunTileGW(max(lo,vec2i(0)));let last=sunTileGW(min(hi,dim)-1);
-  let order=rootStock[3656u+tile].xy;
-  for(var y=first.y;y<=last.y;y++){for(var x=first.x;x<=last.x;x++){
-   let prev=u32(x+32*y);let prevB=woodPoseGW[294u+prev*2u];
-   if rocks!=(u32(prevB.w)&8190u){staticValid=false;reuse=false;}
-   if any(prevB!=b)||any(woodPoseGW[293u+prev*2u]!=a){reuse=false;}
-
-   if moving&&any(savedOrderGW(prev)!=order){reuse=false;}
-  }}
-  if staticValid{var left=rocks;while left!=0u{
-   let j=133u+firstTrailingBit(left);left&=left-1u;
-   if any(woodPoseGW[j*2u]!=rootStock[j*3u])||any(woodPoseGW[j*2u+1u]!=rootStock[j*3u+1u]){staticValid=false;reuse=false;break;}}}
-  if reuse&&moving{for(var lane=0u;lane<8u&&reuse;lane++){
-   var bits=u32(select(a,b,lane>=4u)[lane%4u]);if lane==7u{bits&=1u;}
-   while bits!=0u{let j=lane*19u+firstTrailingBit(bits);bits&=bits-1u;
-    if any(woodPoseGW[j*2u]!=rootStock[j*3u])||any(woodPoseGW[j*2u+1u]!=rootStock[j*3u+1u]){reuse=false;break;}}}}
-  if fellStampGW()>.5{for(var lane=0u;lane<8u;lane++){
-   var bits=u32(select(a,b,lane>=4u)[lane%4u]);
-   while bits!=0u{let j=lane*19u+firstTrailingBit(bits);bits&=bits-1u;
-    if j<146u&&fellDirtyGW(j){reuse=false;staticValid=false;}}}}
- }
-
- let job=3u*(tile%32u+32u*(tile/96u))+(tile/32u)%3u;
- var flags=0u;
- if !(reuse&&inside){flags=16u|select(0u,1u,reuse)|select(0u,2u,staticValid)|select(0u,4u,rocks!=0u)|select(0u,8u,moving);}
- woodPoseGW[1829u+job]=vec4f(f32(flags),vec2f(shift),f32(tile));}
 ${woodShaderGW}
 fn shadowTapGW(j:vec2i)->f32{let p=woodSlotGW(j);return coastView[cvWoodGW+p/2u][2u*(p%2u)];}
 fn groveShade(pt:vec3f)->f32{
@@ -477,6 +244,5 @@ fn groveShade(pt:vec3f)->f32{
  let shadow=vec4f(shadowTapGW(edge),shadowTapGW(edge+vec2i(1,0)),shadowTapGW(edge+vec2i(0,1)),shadowTapGW(edge+vec2i(1)));
  let amount=smoothstep(vec4f(.14),vec4f(.46),shadow-base);
  return mix(mix(amount.x,amount.y,f.x),mix(amount.z,amount.w,f.x),f.y);}
-var<private> wetRockGW:bool;
 ${traceShaderGW}
 `

@@ -49,6 +49,9 @@ function mipmapper(device) {
   };
 }
 
+const SAMPLED = { r32uint: { type: 'texture_2d<u32>', sampleType: 'uint' }, depth32float: { type: 'texture_depth_2d', sampleType: 'depth' } };
+const FLOATS = { type: 'texture_2d<f32>', sampleType: 'float' };
+
 const STRIKE_FLAGS = ['fire', 'felled'];
 
 export async function createMachine(device, { modules, passes, canvasFormat, asset, progress, timed, tier, small, eager, generated, looks = [], later = [] }) {
@@ -128,13 +131,20 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     }
     const source = small && spec.small ? spec.small : spec.source;
     const bitmap = await createImageBitmap(await (await asset(source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const packed = spec.levels && spec.levels - (source === spec.small ? 1 : 0);
+    const size = [bitmap.width, packed ? bitmap.height * 2 / 3 : bitmap.height];
     const texture = device.createTexture({
-      label: name, size: [bitmap.width, bitmap.height], format: spec.format ?? 'rgba8unorm-srgb',
-      mipLevelCount: 1 + Math.floor(Math.log2(Math.max(bitmap.width, bitmap.height))),
+      label: name, size, format: spec.format ?? 'rgba8unorm-srgb',
+      mipLevelCount: packed || 1 + Math.floor(Math.log2(Math.max(...size))),
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     });
-    device.queue.copyExternalImageToTexture({ source: bitmap }, { texture }, [bitmap.width, bitmap.height]);
-    mips(texture);
+    let left = 0;
+    for (let level = 0; level < (packed || 1); level++) {
+      const extent = size.map(v => v >> level);
+      device.queue.copyExternalImageToTexture({ source: bitmap, origin: [level && left, level && size[1]] }, { texture, mipLevel: level }, extent);
+      if (level) left += extent[0];
+    }
+    if (!packed) mips(texture);
     images.set(name, texture.createView());
     loadedTextures.push(texture);
   };
@@ -159,12 +169,16 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   async function build(pass, slot) {
     const name = pass.shader, entry = decls.get(name);
     if (!entry) throw new Error('no shader function ' + name);
+    const raster = pass.raster;
     const render = pass.target === 'surface' || pass.target in screenSpecs;
     const target = !render && pass.target ? pass.target : null;
     const visible = new Set(externals);
     visible.delete(pass.target);
-    const { body, outside } = closure(decls, target ? [name, target] : [name], visible);
-    const stage = render ? GPUShaderStage.FRAGMENT : GPUShaderStage.COMPUTE;
+    visible.delete(raster?.color);
+    visible.delete(raster?.depth);
+    const roots = target ? [name, target] : raster?.fragment ? [name, raster.fragment] : [name];
+    const { body, outside } = closure(decls, roots, visible);
+    const stage = raster ? GPUShaderStage.VERTEX : render ? GPUShaderStage.FRAGMENT : GPUShaderStage.COMPUTE;
     const layout = [], resources = [], swapping = [];
     const enables = new Set(body.filter(d => d.needs).map(d => FEATURE_ENABLES[d.needs]));
     let code = [...enables].map(e => 'enable ' + e + ';\n').join('') + 'diagnostic(off,derivative_uniformity);\n';
@@ -182,7 +196,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     };
 
     for (const decl of body) {
-      if (decl.storage) storage(decl.name, pass.inPlace && decl.name === target ? 'read_write' : decl.storage.access, decl.storage.type, bufferNamed(decl.name), 0);
+      if (decl.storage) storage(decl.name, raster ? 'read' : pass.inPlace && decl.name === target ? 'read_write' : decl.storage.access, decl.storage.type, bufferNamed(decl.name), 0);
       else code += decl.text + '\n';
     }
     for (const used of outside) {
@@ -192,14 +206,17 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       } else if (used in samplers) {
         bind('var ' + used + ':sampler', { sampler: {} }, () => samplers[used]);
       } else {
-        const viewDimension = textureSpecs[used]?.volume ? '3d' : '2d';
-        bind('var ' + used + ':texture_' + viewDimension + '<f32>', { texture: { viewDimension } }, () => images.get(used) ?? screens.get(used).view);
+        const spec = textureSpecs[used];
+        const { type, sampleType } = SAMPLED[spec.format] ?? FLOATS;
+        const viewDimension = spec.volume ? '3d' : '2d';
+        bind('var ' + used + ':' + (spec.volume ? 'texture_3d<f32>' : type), { texture: { viewDimension, sampleType } }, () => images.get(used) ?? screens.get(used).view);
       }
     }
 
     let count = 0, uniformed = false;
     const group = entry.compute || 64;
-    if (render) {
+    if (raster) {
+    } else if (render) {
       const surface = pass.target === 'surface';
       code += 'struct Pixel{px:vec2u,uv:vec2f,layer:u32,level:u32}\n' + FULLSCREEN + (surface ? ENCODE : FINITE)
         + '@fragment fn fragment_(x:Cover_)->@location(0) vec4f{let c=' + name + '(Pixel(vec2u(x.at.xy),x.uv,0u,0u));return ' + (pass.blend ? 'vec4f(encode_(c).rgb,c.a)' : (surface ? 'encode_' : 'finite_') + '(c)') + ';}\n';
@@ -225,7 +242,9 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const module = device.createShaderModule({ label: name, code });
     let pipeline;
     try {
-      pipeline = render
+      pipeline = raster
+        ? await device.createRenderPipelineAsync({ label: name, layout: pipelineLayout, vertex: { module, entryPoint: name }, ...(raster.fragment ? { fragment: { module, entryPoint: raster.fragment, targets: [{ format: formatOf(raster.color) }] } } : {}), depthStencil: { format: formatOf(raster.depth), depthWriteEnabled: true, depthCompare: 'greater' } })
+        : render
         ? await device.createRenderPipelineAsync({ label: name, layout: pipelineLayout, vertex: { module, entryPoint: 'vertex_' }, fragment: { module, entryPoint: 'fragment_', targets: [{ format: formatOf(pass.target), ...(pass.blend ? { blend: { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } } : {}) }] } })
         : await device.createComputePipelineAsync({ label: name, layout: pipelineLayout, compute: { module, entryPoint: entry.compute ? name : 'main_' } });
     } catch (error) {
@@ -243,7 +262,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       return found;
     };
     const every = pass.every?.[tier] ?? 1;
-    return { standIn: pass.standIn === true, name, render, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, blend: pass.blend === true, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
+    return { standIn: pass.standIn === true, name, render, raster, target, targetName: pass.target, pipeline, bindGroup, cache, slot, uniformed, groups: Math.ceil(count / group), every, blend: pass.blend === true, sim: pass.sim === true, inPlace: pass.inPlace === true, when: pass.when, replaces: pass.replaces, indirect: pass.indirect };
   }
 
   let built = 0, sharp = false;
@@ -310,6 +329,20 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     let compute = null;
     const close = () => { compute?.end(); compute = null; };
     for (const step of running) {
+      if (step.raster) {
+        close();
+        const { color, depth, args, offset, draws } = step.raster;
+        const pass = encoder.beginRenderPass({
+          colorAttachments: color ? [{ view: screens.get(color).view, loadOp: 'clear', storeOp: 'store' }] : [],
+          depthStencilAttachment: { view: screens.get(depth).view, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+          timestampWrites: timer?.writes(step.name),
+        });
+        pass.setPipeline(step.pipeline);
+        pass.setBindGroup(0, step.bindGroup());
+        for (let k = 0; k < draws; k++) pass.drawIndirect(bufferNamed(args).copies[0], offset + 16 * k);
+        pass.end();
+        continue;
+      }
       if (step.render) {
         close();
         const view = step.targetName === 'surface' ? surface : screens.get(step.targetName).view;
@@ -360,7 +393,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     return bytes;
   }
 
-  const bytesPerTexel = { r16float: 2, rg16float: 4, rgba16float: 8, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4 };
+  const bytesPerTexel = { r16float: 2, rg16float: 4, rgba16float: 8, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, r32uint: 4, depth32float: 4, r8unorm: 1 };
   function memory() {
     let bytes = 0;
     for (const entry of buffers.values()) bytes += entry.size * entry.copies.length;

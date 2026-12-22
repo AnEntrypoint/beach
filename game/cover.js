@@ -1,11 +1,13 @@
 const COVER_SCALE=[.7,.5,.42],CANOPY_SCALE=[.6,.45,.38]
-export const textures={forestAtlasGW:{source:'cdn/value.6742f61c32753c9dd979829a97bd59b005f89c064693beed7d9dac97dbb5981e.webp',small:'cdn/value.3f187642ae10e109ca0743086c54ce35e26b3ed7acad85a3b683aae3588d9193.webp',format:'rgba8unorm',later:[0,128,128,0]},coverView:{format:'rgba16float',size:1,scale:COVER_SCALE},canopyView:{format:'rgba16float',size:1,scale:CANOPY_SCALE}}
+export const textures={forestAtlasGW:{source:'cdn/value.684dad05ee450e449c1cdedc7f178e035b38f7a2a51b70a6b121934fe49a00dc.webp',small:'cdn/value.d5a38db92738dcd0cf97ff15b803d795110e6370a8223931869127fee9576f02.webp',format:'rgba8unorm',levels:5,later:[0,128,128,0]},forestDepthGW:{source:'cdn/value.cd39dd7e6bf17ce36cf876df36a62f8213bbb3a77529c57229ec8c1fa8e93b55.webp',small:'cdn/value.59243599c8dd46ea0472d4dfba4658a81d0fb536c08461b85020be88e4c1be29.webp',format:'r8unorm',levels:5,later:[128,0,0,255]},coverView:{format:'rgba16float',size:1,scale:COVER_SCALE},canopyView:{format:'rgba16float',size:1,scale:CANOPY_SCALE}}
 
 export const shader=`
 const COVER_SCALE_GW=array<f32,3>(${COVER_SCALE});
 const CANOPY_SCALE_GW=array<f32,3>(${CANOPY_SCALE});
 const BLADE_CELL_GW:f32=.21;
 const CROWN_CELL_GW:f32=4.6;
+const FOREST_BOX_GW=array<vec4f,8>(vec4f(0.5024,0.4172,0.6215,0.6686),vec4f(0.5049,0.4134,0.6191,0.6683),vec4f(0.5085,0.4173,0.6244,0.6737),vec4f(0.5032,0.4308,0.6344,0.6778),vec4f(0.526,0.3363,0.5572,0.6422),vec4f(0.5068,0.4155,0.6219,0.6711),vec4f(0.6788,0.7395,1.0031,1.0224),vec4f(0.6999,0.9052,1.1669,1.1615));
+const FOREST_TOP_GW=array<f32,8>(1.0048,1.0098,1.0171,1.0064,1.0521,1.0136,1.3575,1.3998);
 fn hashLandGW(c:vec2i,k:i32)->f32{return latticeLandGW(c*vec2i(17,23)+vec2i(k*131,k*71));}
 fn swayLandGW(p:vec2f,t:f32)->vec2f{
  let gust=noiseLandGW(p*.11+vec2f(-t*.42,-t*.23));
@@ -93,6 +95,33 @@ fn forestGW(p:vec2f,eyeX:f32)->f32{
  if behind<=0.{return 0.;}
  return behind*smoothstep(.27,.5,.7*noiseLandGW(p/41.+vec2f(13.,4.))+.3*noiseLandGW(p/13.));}
 struct Crown{t:f32,shade:f32,lean:vec2f,height:f32,seed:f32}
+fn forestViewGW(slot:u32,cell:vec2i,o:vec3f,d:vec3f,box:vec4f,lod:f32,inset:vec2f)->vec4f{
+ let e=vec2f(cell)*(2./3.)-1.;let t=vec2f(e.x+e.y,e.x-e.y)*.5;
+ let way=normalize(vec3f(t.x,max(0.,1.-abs(t.x)-abs(t.y)),t.y));
+ let right=normalize(vec3f(way.z,0.,-way.x));let up=cross(way,right);
+ let start=dot(o,way);let rate=min(dot(d,way),-.2*length(d));let block=vec2f(f32(slot%4u),f32(slot/4u))*4.+vec2f(cell);
+ var at=o-d*(start/rate);var tile=vec2f(.5+.5*dot(at,right)/box.y,.5-.5*dot(at,up)/box.z);
+ let deep=textureSampleLevel(forestDepthGW,linearSampler,(block+clamp(tile,inset,1.-inset))/vec2f(16.,8.),lod).r;
+ at=o+d*(((deep*2.-1.)*box.w-start)/rate);tile=vec2f(.5+.5*dot(at,right)/box.y,.5-.5*dot(at,up)/box.z);
+ if any(tile<vec2f(0.))||any(tile>vec2f(1.)){return vec4f(0.);}
+ return textureSampleLevel(forestAtlasGW,linearSampler,(block+clamp(tile,inset,1.-inset))/vec2f(16.,8.),lod);}
+fn forestImpostorGW(slot:u32,o:vec3f,d:vec3f,lod:f32)->vec4f{
+ let box=FOREST_BOX_GW[slot];
+ let toEye=vec3f(o.x,max(o.y,0.),o.z);let flatGW=toEye/(abs(toEye.x)+toEye.y+abs(toEye.z));
+ let grid=(vec2f(flatGW.x+flatGW.z,flatGW.x-flatGW.z)*.5+.5)*3.;
+ let base=clamp(floor(grid),vec2f(0.),vec2f(2.));let f=grid-base;let cell=vec2i(base);
+ let over=f.x+f.y>1.;
+ var weight=select(vec3f(1.-f.x-f.y,f.x,f.y),vec3f(f.x+f.y-1.,1.-f.x,1.-f.y),over);
+ weight=max(weight-.1,vec3f(0.));weight/=weight.x+weight.y+weight.z;
+ let corner=select(vec2i(0),vec2i(1),over);
+ let inset=vec2f(.5,.5)*exp2(min(lod,3.))/(vec2f(textureDimensions(forestAtlasGW))/vec2f(16.,8.));
+ var sum=vec4f(0.);
+ for(var k=0;k<3;k++){
+  if weight[k]<=0.{continue;}
+  let step_=select(select(vec2i(0,1),vec2i(1,0),k==1),corner,k==0);
+  let tap=forestViewGW(slot,cell+step_,o,d,box,lod,inset);
+  sum+=vec4f(tap.rgb*tap.a,tap.a)*weight[k];}
+ return vec4f(sum.rgb/max(sum.a,1e-4),sum.a);}
 fn treeGW(c:vec2i,e:vec3f,r:vec3f,best:ptr<function,Crown>,pixel:f32,eyeX:f32){
  let centre=(vec2f(c)+.15+.7*vec2f(hashLandGW(c,31),hashLandGW(c,32)))*CROWN_CELL_GW;
  let toTree=centre-e.xz;let flat2=max(dot(r.xz,r.xz),1e-5);
@@ -102,20 +131,29 @@ fn treeGW(c:vec2i,e:vec3f,r:vec3f,best:ptr<function,Crown>,pixel:f32,eyeX:f32){
  if abs(across)>=2.6{return;}
  let tall=2.5+5.*hashLandGW(c,35)*hashLandGW(c,36)+1.7*hashLandGW(c,40);
  let wide=min(5.2,tall*(.68+.22*hashLandGW(c,33)));
- if abs(across)>=wide*.5||hashLandGW(c,34)>forestGW(centre,eyeX){return;}
+ if abs(across)>=wide*.62||hashLandGW(c,34)>forestGW(centre,eyeX){return;}
  let bend=alongGW(e,r,near).y-(e.y+r.y*near);
- let up=(e.y+r.y*near-bed(centre)+bend+.15)/tall;
+ let foot=bed(centre)-bend-.15;
+ let up=(e.y+r.y*near-foot)/tall;
  if up<=0.||up>=1.{return;}
  let kind=hashLandGW(c,38);
  let slot=select(u32(kind*7.3),6u+u32(kind*31.)%2u,kind>.82);
- let flip=select(1.,-1.,hashLandGW(c,39)>.5);
- let uv=(vec2f(f32(slot%4u),f32(slot/4u))+vec2f(.5+flip*across/wide,1.-up))*vec2f(.25,.5);
- let lod=max(0.,log2(pixel*near*f32(textureDimensions(forestAtlasGW).y)*.5/tall)-.8);
- let tap=textureSampleLevel(forestAtlasGW,linearSampler,uv,lod);
+ let box=FOREST_BOX_GW[slot];let low=2.*box.x-FOREST_TOP_GW[slot];
+ let tallScale=tall/(FOREST_TOP_GW[slot]-low);let wideScale=.66*wide/box.y;
+ let turn=6.2831853*hashLandGW(c,39);let spin=vec2f(cos(turn),sin(turn));
+ let from_=vec2f(-toTree.x,-toTree.y);
+ let o=vec3f(dot(from_,spin)/wideScale,(e.y+bend-foot)/tallScale+low-box.x,dot(from_,vec2f(-spin.y,spin.x))/wideScale);
+ let d=vec3f(dot(r.xz,spin)/wideScale,r.y/tallScale,dot(r.xz,vec2f(-spin.y,spin.x))/wideScale);
+ let texels=f32(textureDimensions(forestAtlasGW).x)/16.;
+ let lod=max(0.,log2(pixel*near*texels/(2.*box.y*wideScale))-.5);
+ let tap=forestImpostorGW(slot,o,d,lod);
  let bole=select(array<f32,8>(.3,.45,.16,.52,.22,.07,.84,.84)[slot],.0,tall<3.5&&slot<6u);
  let stem=up<bole&&abs(across)<max(.014*tall,.55*pixel*near);
- if !stem&&tap.a*(1.+.22*min(lod,4.))<.5{return;}
- *best=Crown(near,select(tap.r,min(tap.r,.1),stem),vec2f((tap.g*2.-1.)*flip,tap.b*2.-1.),up,hashLandGW(c,37));}
+ if !stem&&tap.a<.4{return;}
+ let local=vec2f(tap.g*2.-1.,tap.b*2.-1.);
+ var lean=vec2f(local.x*spin.x-local.y*spin.y,local.x*spin.y+local.y*spin.x);
+ if stem{lean=-normalize(r.xz);}
+ *best=Crown(near,select(tap.r,min(tap.r,.1),stem),lean,up,hashLandGW(c,37));}
 fn canopyGW(e:vec3f,r:vec3f,reach:f32,pixel:f32)->vec4f{
  var best=Crown(reach,0.,vec2f(0.),0.,0.);
  var t=17.;var seen=vec2i(-100000);
@@ -139,9 +177,7 @@ fn canopyGW(e:vec3f,r:vec3f,reach:f32,pixel:f32)->vec4f{
  let away=best.t;
  let sun=normalize(vec3f(.27,.46,-.93));
  let haze=.86*(1.-exp(-max(0.,best.t-40.)/390.));
- let ahead=normalize(r.xz);
- let facing=sqrt(max(0.,1.-dot(best.lean,best.lean)));
- let normal=normalize(vec3f(-ahead.y*best.lean.x-ahead.x*facing,best.lean.y,ahead.x*best.lean.x-ahead.y*facing));
+ let normal=normalize(vec3f(best.lean.x,sqrt(max(0.,1.-dot(best.lean,best.lean))),best.lean.y));
  let face=max(0.,dot(normal,sun));
  if best.shade<.2{
   let bark=vec3f(.16,.12,.08)*(.45+1.1*face)*(.35+5.*best.shade);
@@ -186,6 +222,8 @@ fn pocketCanopyGW(p:Pixel)->vec4f{
  if solid<19.||max(e.z,e.z+r.z*solid)<15.{return vec4f(0.);}
  return canopyGW(e,r,solid,1.04/max(1.,camera.resolution.y*CANOPY_SCALE_GW[min(tierGW(),2u)]));}
 fn canopyOverGW(base:vec3f,uv:vec2f,solid:f32)->vec3f{
+ let crown=canopyTapGW(uv,solid);return base*(1.-crown.a)+crown.rgb;}
+fn canopyTapGW(uv:vec2f,solid:f32)->vec4f{
  let size=vec2i(textureDimensions(canopyView));
  let at=uv*vec2f(size)-.5;let low=vec2i(floor(at));let f=fract(at);
  var sum=vec3f(0.);var held=0.;
@@ -196,10 +234,10 @@ fn canopyOverGW(base:vec3f,uv:vec2f,solid:f32)->vec3f{
   if tap.a>solid+.6{continue;}
   let w=select(1.-f,f,step_==vec2i(1));
   sum+=tap.rgb*w.x*w.y;held+=w.x*w.y;}
- return base*(1.-held)+sum*(1.-.24*dot(uv-.5,uv-.5));}
-fn coverOverGW(base:vec4f,uv:vec2f)->vec4f{
- let grass=textureSampleLevel(coverView,linearSampler,uv,0.);
- var col=base.rgb;
- if !coverHiddenGW(){col=canopyOverGW(col,uv,solidGW(uv));}
- return vec4f(col*(1.-grass.a)+grass.rgb,base.a);}
+ return vec4f(sum*(1.-.24*dot(uv-.5,uv-.5)),held);}
+fn coveredSceneGW(p:Pixel)->vec4f{
+ let grass=textureSampleLevel(coverView,linearSampler,p.uv,0.);
+ var crown=vec4f(0.);if !coverHiddenGW(){crown=canopyTapGW(p.uv,solidGW(p.uv));}
+ var base=vec4f(0.,0.,0.,1.);if (1.-crown.a)*(1.-grass.a)>.012{base=softSceneGW(p);}
+ return vec4f((base.rgb*(1.-crown.a)+crown.rgb)*(1.-grass.a)+grass.rgb,base.a);}
 `

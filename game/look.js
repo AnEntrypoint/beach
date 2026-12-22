@@ -748,7 +748,7 @@ fn cascadeGW(col:vec3f,q:vec3f,depth:f32,light:f32,t:f32,foot:f32)->vec3f{
 fn photoFlameGW(p:Pixel)->vec4f{
  let c=photo(p);let flame=textureSampleLevel(flameView,linearSampler,p.uv,0.);
  return vec4f(c.rgb*(1.-flame.a)+flame.rgb,c.a);}
-fn photo(p:Pixel)->vec4f{let hitSoftGW=seaHitGW(p.uv).x;return softOverGW(coverOverGW(softSceneGW(p),p.uv),p.px,p.uv,select(1e5,hitSoftGW,hitSoftGW>=0.));}
+fn photo(p:Pixel)->vec4f{let hitSoftGW=seaHitGW(p.uv).x;return softOverGW(coveredSceneGW(p),p.px,p.uv,select(1e5,hitSoftGW,hitSoftGW>=0.));}
 fn softSceneGW(p:Pixel)->vec4f{
 
  let recGW=seaHitGW(p.uv);var recorded=vec4f(recGW.x,0.,0.,recGW.y);

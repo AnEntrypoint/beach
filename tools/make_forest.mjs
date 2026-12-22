@@ -5,7 +5,7 @@ import {unpackPlants} from '../runtime/plants.js'
 
 const root=new URL('../game/cdn/',import.meta.url).pathname
 const model=root+'value.0f16a3f2cdae43d7033244b502c354f3568cc546ec29bfb9c0d7a78e6e432fb4.bin'
-const COLUMNS=4,ROWS=2,WIDE=256,TALL=384,SUPER=3,MARGIN=10
+const COLUMNS=4,ROWS=2,VIEWS=4,WIDE=128,TALL=192,SUPER=3,LEVELS=5,EDGE=1.04,STEEP=[.447,.894]
 
 const random=seed=>()=>{seed=seed+0x6d2b79f5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}
 const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]]
@@ -85,8 +85,17 @@ function upright(triangles){
 function frame(triangles){
  let top=-1e9,low=1e9,half=0
  for(const t of triangles)for(const p of t.v){top=Math.max(top,p[1]);low=Math.min(low,p[1])}
- for(const t of triangles)for(const p of t.v)half=Math.max(half,Math.abs(p[0]))
- return {top,low:Math.max(0,low),half}
+ for(const t of triangles)for(const p of t.v)half=Math.max(half,Math.hypot(p[0],p[2]))
+ low=Math.max(0,low)
+ const tall=(top-low)/2,wide=half*EDGE
+ return {top,low,half,mid:low+tall,wide,rise:Math.max(tall,tall*STEEP[0]+wide*STEEP[1])*EDGE,deep:Math.hypot(half,tall)*EDGE}
+}
+
+function viewOf(i,j){
+ const ex=i/(VIEWS-1)*2-1,ey=j/(VIEWS-1)*2-1,x=(ex+ey)/2,z=(ex-ey)/2
+ const way=unit([x,Math.max(0,1-Math.abs(x)-Math.abs(z)),z])
+ const right=unit(cross([0,1,0],way))
+ return {way,right,up:cross(way,right)}
 }
 
 function occlusion(triangles,box){
@@ -105,14 +114,12 @@ function occlusion(triangles,box){
  }
 }
 
-function paint(image,column,row,triangles){
- const box=frame(triangles),height=box.top-box.low,open=occlusion(triangles,box)
- const w=WIDE*SUPER,h=TALL*SUPER,m=MARGIN*SUPER
- const fit=Math.min((h-m)/height,(w/2-m)/box.half),stretch=(h-m)/height
- const across=Math.min(stretch,fit*1.3)
- const depth=new Float32Array(w*h).fill(-1e9),colour=new Float32Array(w*h*3)
+function paint(colour,deep,column,row,triangles,box,open,view,u,v){
+ const height=box.top-box.low,{way,right,up}=view
+ const w=WIDE*SUPER,h=TALL*SUPER
+ const depth=new Float32Array(w*h).fill(-1e9),ink=new Float32Array(w*h*3)
  for(const t of triangles){
-  const s=t.v.map(p=>[w/2+p[0]*across,h-(p[1]-box.low)*stretch,p[2]])
+  const s=t.v.map(p=>{const q=sub(p,[0,box.mid,0]);return [(dot(q,right)/box.wide+1)*w/2,(1-dot(q,up)/box.rise)*h/2,dot(q,way)]})
   const area=(s[1][0]-s[0][0])*(s[2][1]-s[0][1])-(s[2][0]-s[0][0])*(s[1][1]-s[0][1])
   if(Math.abs(area)<1e-6)continue
   const face=unit(cross(sub(t.v[1],t.v[0]),sub(t.v[2],t.v[0])))
@@ -131,40 +138,78 @@ function paint(image,column,row,triangles){
    const wood=t.wood??([0,4,6,9].includes(t.kind)?1:0)
    let normal
    if(t.n)normal=unit(add(add(scale(t.n[0],a),scale(t.n[1],b)),scale(t.n[2],c)))
-   else normal=unit(add(scale(radial,.7),scale(face,face[2]<0?-.5:.5)))
+   else normal=unit(add(scale(radial,.7),scale(face,dot(face,way)<0?-.5:.5)))
    const shade=wood?.1*t.tone*(.55+.45*high):clamp(.3+.7*t.tone*(.28+.72*lit)*(.5+.5*high),.3,1)
-   colour[at*3]=shade;colour[at*3+1]=clamp(normal[0],-1,1);colour[at*3+2]=clamp(normal[1],-1,1)
+   ink[at*3]=shade;ink[at*3+1]=clamp(normal[0],-1,1);ink[at*3+2]=clamp(normal[2],-1,1)
   }
  }
+ const across=COLUMNS*VIEWS*WIDE,left=column*VIEWS*WIDE+u*WIDE,top=row*VIEWS*TALL+v*TALL
  for(let y=0;y<TALL;y++)for(let x=0;x<WIDE;x++){
-  let held=0,r=0,g=0,b=0
+  let held=0,r=0,g=0,b=0,z=0
   for(let j=0;j<SUPER;j++)for(let i=0;i<SUPER;i++){
    const at=(y*SUPER+j)*w+x*SUPER+i
    if(depth[at]<=-1e9)continue
-   held++;r+=colour[at*3];g+=colour[at*3+1];b+=colour[at*3+2]
+   held++;r+=ink[at*3];g+=ink[at*3+1];b+=ink[at*3+2];z+=depth[at]
   }
-  const to=((row*TALL+y)*WIDE*COLUMNS+column*WIDE+x)*4
+  const to=(top+y)*across+left+x
   if(!held)continue
-  image[to]=Math.round(r/held*255);image[to+1]=Math.round((g/held*.5+.5)*255);image[to+2]=Math.round((b/held*.5+.5)*255);image[to+3]=Math.round(held/SUPER/SUPER*255)
+  colour[to*4]=Math.round(r/held*255);colour[to*4+1]=Math.round((g/held*.5+.5)*255);colour[to*4+2]=Math.round((b/held*.5+.5)*255);colour[to*4+3]=Math.round(held/SUPER/SUPER*255)
+  deep[to]=Math.round(clamp(z/held/box.deep*.5+.5)*255)
  }
 }
 
-function bleed(image,w,h){
- const filled=new Uint8Array(w*h)
+function bleed(colour,deep,left,top,across){
+ const w=WIDE,h=TALL,filled=new Uint8Array(w*h),to=i=>(top+(i/w|0))*across+left+i%w
  let edge=[]
- for(let i=0;i<w*h;i++)if(image[i*4+3]){filled[i]=1;edge.push(i)}
- for(let pass=0;pass<40&&edge.length;pass++){
+ for(let i=0;i<w*h;i++)if(colour[to(i)*4+3]){filled[i]=1;edge.push(i)}
+ while(edge.length){
   const found=new Map()
-  for(const i of edge)for(const j of [i-1,i+1,i-w,i+w]){
-   if(j<0||j>=w*h||filled[j])continue
-   const sum=found.get(j)??[0,0,0,0]
-   for(let k=0;k<3;k++)sum[k]+=image[i*4+k]
-   sum[3]++;found.set(j,sum)
+  for(const i of edge)for(const [j,ok] of [[i-1,i%w>0],[i+1,i%w<w-1],[i-w,i>=w],[i+w,i<w*h-w]]){
+   if(!ok||filled[j])continue
+   const sum=found.get(j)??[0,0,0,0,0]
+   for(let k=0;k<3;k++)sum[k]+=colour[to(i)*4+k]
+   sum[3]+=deep[to(i)];sum[4]++;found.set(j,sum)
   }
-  for(const [j,sum] of found){filled[j]=1;for(let k=0;k<3;k++)image[j*4+k]=sum[k]/sum[3]}
+  for(const [j,sum] of found){filled[j]=1;for(let k=0;k<3;k++)colour[to(j)*4+k]=sum[k]/sum[4];deep[to(j)]=sum[3]/sum[4]}
   edge=[...found.keys()]
  }
- for(let i=0;i<w*h;i++)if(!filled[i]){image[i*4]=110;image[i*4+1]=128;image[i*4+2]=160}
+}
+
+function shrink(image,w,h,n){
+ const out=new Uint8Array(w/2*h/2*n)
+ for(let y=0;y<h/2;y++)for(let x=0;x<w/2;x++)for(let k=0;k<n;k++){
+  let sum=0
+  for(let j=0;j<2;j++)for(let i=0;i<2;i++)sum+=image[((2*y+j)*w+2*x+i)*n+k]
+  out[(y*w/2+x)*n+k]=Math.round(sum/4)
+ }
+ return out
+}
+
+function keepCoverage(level,base,w,h,tw,th,baseW,btw,bth){
+ for(let row=0;row<h/th;row++)for(let col=0;col<w/tw;col++){
+  let want=0
+  for(let y=0;y<bth;y++)for(let x=0;x<btw;x++)want+=base[((row*bth+y)*baseW+col*btw+x)*4+3]
+  want/=255*btw*bth
+  const alpha=[]
+  for(let y=0;y<th;y++)for(let x=0;x<tw;x++)alpha.push(level[((row*th+y)*w+col*tw+x)*4+3])
+  const sorted=alpha.slice().sort((a,b)=>b-a),count=Math.round(want*alpha.length)
+  if(!count)continue
+  const cut=Math.max(1,sorted[Math.min(count,alpha.length)-1]),gain=Math.min(8,128/cut)
+  alpha.forEach((a,i)=>{level[((row*th+(i/tw|0))*w+col*tw+i%tw)*4+3]=Math.min(255,Math.ceil(a*gain))})
+ }
+}
+
+function pyramid(image,w,h,n,cover){
+ const sheet=new Uint8Array(w*(h*3/2)*n),put=(level,lw,lh,x,y)=>{for(let r=0;r<lh;r++)sheet.set(level.subarray(r*lw*n,(r+1)*lw*n),((y+r)*w+x)*n)}
+ put(image,w,h,0,0)
+ let raw=image,lw=w,lh=h,x=0
+ for(let l=1;l<cover.levels;l++){
+  raw=shrink(raw,lw,lh,n);lw/=2;lh/=2
+  const kept=raw.slice()
+  if(n===4)keepCoverage(kept,image,lw,lh,cover.tw>>l,cover.th>>l,w,cover.tw,cover.th)
+  put(kept,lw,lh,x,h);x+=lw
+ }
+ return sheet
 }
 
 const floats=await unpackPlants(readFileSync(model))
@@ -178,16 +223,29 @@ const trees=[
  upright(palms(floats,0)),
  upright(palms(floats,2)),
 ]
-const image=new Uint8Array(COLUMNS*WIDE*ROWS*TALL*4)
-trees.forEach((tree,i)=>paint(image,i%COLUMNS,i/COLUMNS|0,tree))
-bleed(image,COLUMNS*WIDE,ROWS*TALL)
-const raw=root+'forest.raw'
-writeFileSync(raw,image)
-for(const divide of [1,2]){
- const out=root+'forest.webp'
- execFileSync('python3',['-I','-c','import sys\nfrom PIL import Image\nw,h,d=map(int,sys.argv[3:6])\nim=Image.frombytes("RGBA",(w,h),open(sys.argv[1],"rb").read())\nif d>1: im=Image.merge("RGBA",[c.resize((w//d,h//d),Image.BOX) for c in im.split()])\nim.save(sys.argv[2],"WEBP",lossless=False,quality=90,alpha_quality=100,method=6,exact=True)',raw,out,String(COLUMNS*WIDE),String(ROWS*TALL),String(divide)])
+const across=COLUMNS*VIEWS*WIDE,down=ROWS*VIEWS*TALL
+const colour=new Uint8Array(across*down*4),deep=new Uint8Array(across*down),boxes=[]
+trees.forEach((tree,i)=>{
+ const box=frame(tree),open=occlusion(tree,box),column=i%COLUMNS,row=i/COLUMNS|0
+ boxes.push(box)
+ for(let v=0;v<VIEWS;v++)for(let u=0;u<VIEWS;u++){
+  paint(colour,deep,column,row,tree,box,open,viewOf(u,v),u,v)
+  bleed(colour,deep,column*VIEWS*WIDE+u*WIDE,row*VIEWS*TALL+v*TALL,across)
+ }
+})
+function save(pixels,w,h,mode,lossless){
+ const raw=root+'forest.raw',out=root+'forest.webp'
+ writeFileSync(raw,pixels)
+ execFileSync('python3',['-I','-c','import sys\nfrom PIL import Image\nw,h=int(sys.argv[3]),int(sys.argv[4])\nim=Image.frombytes(sys.argv[5],(w,h),open(sys.argv[1],"rb").read())\nim.save(sys.argv[2],"WEBP",lossless=sys.argv[6]=="1",quality=90,alpha_quality=100,method=6,exact=True)',raw,out,String(w),String(h),mode,lossless?'1':'0'])
  const bytes=readFileSync(out),name='value.'+createHash('sha256').update(bytes).digest('hex')+'.webp'
- writeFileSync(root+name,bytes);unlinkSync(out)
- console.log(divide,name,bytes.length)
+ writeFileSync(root+name,bytes);unlinkSync(out);unlinkSync(raw)
+ console.log(mode,w,h,name,bytes.length)
 }
-unlinkSync(raw)
+for(const divide of [1,2]){
+ let c=colour,d=deep,w=across,h=down
+ if(divide===2){c=shrink(c,w,h,4);d=shrink(d,w,h,1);w/=2;h/=2}
+ const cover={levels:divide===1?LEVELS:LEVELS-1,tw:WIDE/divide,th:TALL/divide}
+ save(pyramid(c,w,h,4,cover),w,h*3/2,'RGBA',false)
+ save(pyramid(d,w,h,1,cover),w,h*3/2,'L',false)
+}
+console.log(JSON.stringify(boxes.map(b=>[b.mid,b.wide,b.rise,b.deep,b.top].map(x=>+x.toFixed(4)))))
