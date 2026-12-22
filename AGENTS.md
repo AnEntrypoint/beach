@@ -46,6 +46,8 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - The GPU is the limit; the CPU takes about 1 ms a frame. `photo` and `traceSeaGW` cost the most.
 - Quality tier: `tierGW()` in WGSL, `controls[11]` = tier, sim dt, air bank, small grid. 0 is the original picture; 1 is the default; 2 is low.
 - The owner accepts differences under 5%. Compare tier 0 screenshots of `?bench=1`, `?bench=2` and `?bench=5` against the previous commit; two runs of one route are identical. Look at tiers 1 and 2 by eye.
+- `raftIslandsB` reads the CPU bake on every tier: the analytic pore field cost half of `photo` through `steadyIslandsGW`. `framesGW` in `look.js` skips the pore loops where the foam bank cannot reach coverage (-.34, checked by image diff over the bench routes).
+- A texture spec with `volume` is an atlas of `edge` square slices, each with a repeated border (`pitch`), copied into a 3D texture so one filtered sample replaces two.
 - A buffer pass marked `inPlace:true` writes the current copy, so its buffer is not doubled; its function must never read its own target. `strandState` lives inside `drawnSeaGW`, which nothing reads between the first wave stage and its rewrite.
 - Plant data is quantised on every tier; measured difference on tier 0 is 0.00%.
 - Generated textures differ from the files by 6% on sand, so files are the default.
@@ -54,6 +56,8 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 - Breakage and fire (`docs/BREAKAGE.md`): the authoritative rules are `game/breakage.js` and `game/burning.js` over `game/materials.js`, and must stay a pure function of the ordered 16-byte strike events (`node --test tests/breakage.test.mjs`). `game/world.js` owns that state (see Authority below), `game/fell.js` is host glue and `game/tumble.js` moves broken pieces (not authoritative; `walk.js` and `breakView.js` must apply the same pose transform); surfaces, flames and sound are cosmetic. The fire grid follows the stem through `fireIndex`, which `fellBurnGW` in `breakView.js` must mirror.
 - Cut and fire state lives on the CPU (`game/world.js`), is keyed by plant position and is rebuilt from the saved event list. The fell-aware grove passes (`traceFelledGW`, `cacheFelledGW`) replace the plain ones through `replaces` only while something is cut or burning, so a calm scene pays nothing; `bough.js` generates both from one source.
 - `bedHeight` and the shader `bed()` are both in `game/terrain.js`: the shader functions are generated from the source text of the JS ones, so keep those to `const`, `return`, f32-safe arithmetic and the WGSL built-ins they already use. `game/ground.js` re-exports `bedHeight`. `ground()` in `walk.js` adds the dug layer of `game/sand.js`. Walking collides with the plant BVH triangles (wood, stone and driftwood, not leaves) and is clamped to 1000 m by 1000 m.
+- The solver prints any periodic bed detail onto the surface as straight stationary rows, so fine periodic terms in `beachBedGW` must fade out offshore.
+- `drawPairGW` varies the plunge rate along the crest to tear the breaker toe. It must depend only on the donor cell, so that feed and loss stay equal, and its mean must stay near 1 or the foam left behind the bore disappears.
 - The wave solver sees driftwood and rocks through `obstacleGW` in `game/terrain.js`, which repeats their footprints from `anchorGW` and the yaw that `game/placement.js` gives the drawn plants; change them together. It raises the solver bed, spray lands on top of it (`splashTopGW` in `tide.js`) and `shore` depth over a wet obstacle includes the lift, which both renderers read.
 - Test harnesses must upload `rg8unorm` textures as two channels; writing RGBA into the pore texture draws a fake dot lattice in the foam.
 - Plant wind is stepped on tiers 1 and 2 and traced pixels are reused between steps. Anything new that changes the plant image must be added to `stampGroveGW`.
@@ -78,6 +82,7 @@ Serve the folder, open it in a WebGPU browser and watch the console: every shade
 
 - `when` passes named in the `later` option of `createMachine` compile the first time their flag appears. Without `?woodcraft=1` or a room that is the fire and felled passes.
 - `coastView` is packed with no gaps and addressed by literal offsets across several modules and `bough.js`: a harness that reads it back must use 1549500 elements or fewer.
+- The far forest is billboard sprites from an atlas that `node tools/make_forest.mjs` bakes into `game/cdn` (two sizes; paste the printed names into `textures` in `game/cover.js`). Both renderers draw it: `traceCanopyGW` on wide, `pocketCanopyGW` on phone and `?quality=fast`. Cut trees by horizontal distance, never ray length, or trunks are sliced off and crowns float.
 - `phoneBakeGW` must run wherever the phone renderer draws, including the desktop stand-in and `?quality=fast`, where `controls[10].z` is 0.
 - Not done, with reasons: separate sea, sand and sky passes (each pass clears its target, and branches already skip the work).
 

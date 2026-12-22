@@ -29,7 +29,7 @@ function duneLineB(x){return 23.3+2.42*sin(.182*x+.73)+1.46*sin(.43*x-.3);}
 function beachBedGW(x,y){
  const d=coast3(x,y);const z=y-barAxisB(x);
  const bar=.205*smoothstep(-2.65,.16,z)*(1-smoothstep(.16,3.45,z))-.12*smoothstep(-5,-3.7,z)*(1-smoothstep(-3.7,-1,z));
- return bar+.093*clamp(d,-22,24)+.21*smoothstep(1,6,d)*sin(.95*x+.3*y)*sin(y*.99)+.052*sin(x*1.7+y)*cos(.93*y);}
+ return bar+.093*clamp(d,-22,24)+.21*smoothstep(1,6,d)*sin(.95*x+.3*y)*sin(y*.99)+.052*clamp(.33*d+1.17,0,1)*sin(x*1.7+y)*cos(.93*y);}
 function inlandBedGW(x,y,beach){
  const z=y-duneLineB(x);const ridge=smoothstep(-5.8,1.8,z)*(1-smoothstep(1.8,7.4,z));
  const basin=.09*sin(.49*x+.47*y)+.058*sin(.77*y-.79*x)+.026*sin(x*1.41+.96*y);

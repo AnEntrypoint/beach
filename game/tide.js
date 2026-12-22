@@ -867,7 +867,8 @@ fn drawPairGW(j:vec2i,span:i32,tick:f32)->vec4f{
  let active_=smoothstep(.04,.42,drop)*smoothstep(.08,.84,run)*smoothstep(.03,.79,closing);
  let intake=smoothstep(.095,.46,pool.x)*smoothstep(.25,.65,top.x)*smoothstep(.25,.92,head.y);
  let rate=1.48*sqrt(9.81*min(1.45,min(head.z,max(0.,drop))))*head.w*active_*intake;
- let share=min(.125,tick*rate*clamp(controls[5].w,0.,1.6)*.5);
+ let wx=(f32(j.x)+.5)/12.-16.+gridB().x;let wave=sin(4.3*wx+2.1*sin(1.3*wx+1.7*controls[1].x))+.7*sin(7.9*wx-2.9*controls[1].x+1.9*sin(2.3*wx));let lobe=max(0.,1.+1.6*wave);
+ let share=min(.125,tick*rate*clamp(controls[5].w,0.,1.6)*.5*lobe);
  return pool*(share*min(1.,.86/pool.x));}
 fn drawFaceGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  let j=vec2i(i32(i%N),i32(i/N));let state=alignedfizz[294912u+i];

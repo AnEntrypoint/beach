@@ -81,7 +81,7 @@ export const variants={lagoonMarchGW:{needs:'shader-f16',shader:`fn lagoonMarchG
  for(var k=0;k<steps;k++){gathered+=passed*(still+lit*beam);passed*=keep;beam*=fade;}
  return mat2x3f(vec3f(gathered),vec3f(passed));}`}}
 
-export const textures={coarseRayGW:{size:.125,scale:[0,1,1],format:"r16float"},pastSeaGW:{size:1,scale:[0,.707,.5],format:"rgba16float"},eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg",small:'cdn/value.ce933e46982b6f53f57bc3a1e78c889b07856b44a64287a7928e348ec9ad2035.webp',compressed:{source:'cdn/value.f3da21274f2cf49847ed6045e53ae6deaa97463b51a7286ba77cde770bb80374.ktx2'},later:[66,52,74,255]},hitMapGW:{size:1,scale:[1,.707,.707],format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rg8unorm",later:[128,128,0,255]},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp",small:'cdn/value.9ce784d7cf1def7d71597fee23777af56402fdce1dc0a6f66a1f2340719725ae.webp',compressed:{source:'cdn/value.765bf32c7393bd53e2bfaa87329681f0793eee996f583dc394af744d5cf4919d.ktx2'},later:[147,89,38,255]}}
+export const textures={coarseRayGW:{size:.125,scale:[0,1,1],format:"r16float"},pastSeaGW:{size:1,scale:[0,.707,.5],format:"rgba16float"},eveningGW:{source:"cdn/value.033c68e6668817674057d6d740d0852fec6d7fad04b954b34ea52fa07d398727.jpg",small:'cdn/value.ce933e46982b6f53f57bc3a1e78c889b07856b44a64287a7928e348ec9ad2035.webp',compressed:{source:'cdn/value.f3da21274f2cf49847ed6045e53ae6deaa97463b51a7286ba77cde770bb80374.ktx2'},later:[66,52,74,255]},hitMapGW:{size:1,scale:[1,.707,.707],format:"rg16float"},poreBasisGW:{source:"cdn/value.7f9b9e5399948c6880fae9c36250d82282f1ecefa8d06792063c18ab09d8eaad.webp",format:"rg8unorm",volume:{edge:120,pitch:121,columns:12},later:[128,128,0,255]},sandPic:{source:"cdn/value.8f6da5b6f03975226ee501f6ac91e08f24fad2c5da0e25078adf346695c6d6b6.webp",small:'cdn/value.9ce784d7cf1def7d71597fee23777af56402fdce1dc0a6f66a1f2340719725ae.webp',compressed:{source:'cdn/value.765bf32c7393bd53e2bfaa87329681f0793eee996f583dc394af744d5cf4919d.ktx2'},later:[147,89,38,255]}}
 export const shader=`
 
 fn coastBlendB(p:vec2f)->f32{let d=abs(p-gridB());return smoothstep(11.7,15.75,max(d.x,d.y));}
@@ -432,24 +432,14 @@ fn poreFieldB(m:vec3f,turn:vec2f)->f32{
  sum+=lobe*signal;variance+=lobe*lobe;}}
  return sum*inverseSqrt(variance);}
 
-fn poreSliceGW(uv:vec2f,z:f32)->vec2f{
- let tile=vec2f(z-12.*floor(z/12.),floor(z/12.));
- return textureSampleLevel(poreBasisGW,linearSampler,(tile*121.+uv+.5)/vec2f(1452.,1210.),0.).rg;}
+fn poreVolumeGW(m:vec3f)->vec2f{return textureSampleLevel(poreBasisGW,repeatSampler,m/15.+.5/120.,0.).rg;}
 fn finePoreGW(m:vec3f,turn:vec2f)->f32{
  return poreAtGW(poreProjectGW(m),turn);}
 fn poreProjectGW(m:vec3f)->vec3f{return m-2.*dot(m,vec3f(.36,.48,.8))*vec3f(.36,.48,.8);}
 
 fn porePairGW(center:vec3f,delta:vec3f,turn:vec2f)->vec2f{
- let a=fract((center+delta)/15.)*120.;let b=fract((center-delta)/15.)*120.;
- let z=floor(a.z);let w=floor(b.z);let next=select(z+1.,0.,z>=119.);
- let lo=poreSliceGW(a.xy,z);let hi=poreSliceGW(a.xy,next);
- let lb=poreSliceGW(b.xy,w);let hb=poreSliceGW(b.xy,select(w+1.,0.,w>=119.));
- let sa=mix(lo,hi,fract(a.z));let sb=mix(lb,hb,fract(b.z));
- return vec2f(dot(sa-128./255.,turn),dot(sb-128./255.,turn))*1.69;}
-fn poreAtGW(v:vec3f,turn:vec2f)->f32{
- let uv=fract(v/15.)*120.;let z=floor(uv.z);
- let basis=mix(poreSliceGW(uv.xy,z),poreSliceGW(uv.xy,select(z+1.,0.,z>=119.)),fract(uv.z));
- return dot(basis-128./255.,turn)*1.69;}
+ return vec2f(dot(poreVolumeGW(center+delta)-128./255.,turn),dot(poreVolumeGW(center-delta)-128./255.,turn))*1.69;}
+fn poreAtGW(v:vec3f,turn:vec2f)->f32{return dot(poreVolumeGW(v)-128./255.,turn)*1.69;}
 fn raftSupportGW(d:vec2f)->f32{
  let x=abs(d);let v=max(vec2f(0.),1.5-x);
  let k=select(.5*v*v,.75-x*x,x<vec2f(.5));return k.x*k.y;}
@@ -477,7 +467,7 @@ fn raftLookupGW(q:vec2f)->f32{
  let base=floor(s);let f=s-base;
  let a=vec2u((vec2i(base)+vec2i(384))%vec2i(384));let b=(a+vec2u(1u))%vec2u(384u);
  return mix(mix(raftBakeGW[a.x+384u*a.y],raftBakeGW[b.x+384u*a.y],f.x),mix(raftBakeGW[a.x+384u*b.y],raftBakeGW[b.x+384u*b.y],f.x),f.y);}
-fn raftIslandsB(q:vec2f)->f32{if tierGW()>0u{return raftLookupGW(q);}return raftBandsGW(q,0.);}
+fn raftIslandsB(q:vec2f)->f32{return raftLookupGW(q);}
 fn raftBandsGW(q:vec2f,strength:f32)->f32{
  let a=vec2f(.941*q.x+.337*q.y,.941*q.y-.337*q.x);
  let b=vec2f(.492*q.x-.871*q.y,.492*q.y+.871*q.x);
@@ -1043,7 +1033,8 @@ if filmDepth>.00012 && l<47. && (baseWater.y>.003 || (max(b.w,oldMassB)>.00012 &
  let fizzB=max(hotB,max(whiteB,smoothstep(.002,.015,visibleFilmB)));
  var capsB=vec4f(0.);
 
- for(var frame=0;frame<sampledB.countGW;frame++){
+ let framesGW=select(sampledB.countGW,0,baseBankB+.45*heatB*lifeB+poreEdge<-.34);
+for(var frame=0;frame<framesGW;frame++){
  let wt=sampledB.slots[frame].z;if wt<.0001{continue;}
 
  let patch_=hitB.xz-sampledB.slots[frame].xy;

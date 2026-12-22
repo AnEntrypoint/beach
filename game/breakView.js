@@ -32,10 +32,12 @@ var<private> fellBendGW:vec4f;var<private> fellCrownGW:vec4f;
 var<private> fellSkipOnGW:bool;
 fn fellBrokenCountGW()->u32{return u32(fellGW[`+BROKEN+`u].x);}
 fn fellUpGW(piece:u32)->vec3f{return fellSwingGW(piece,vec3f(0.,1.,0.));}
+fn fellReachGW(d:f32)->f32{return clamp(d/max(.001,fellCrownGW.w),0.,1.);}
+fn fellSagGW(out_:f32,y:f32)->f32{return 1.5*(fellBendGW.w-1.)*smoothstep(0.,.5,out_)*max(0.,y-fellBendGW.x-.2);}
 fn fellBentGW(piece:u32,v:vec3f,size:f32,base:f32)->vec3f{
  let a=fellGW[piece].xyz;let y=base+size*(fellOutGW(piece,v-a)+a+fellGW[piece+2u].xyz).y;
- let out_=min(1.,length(v-fellCrownGW.xyz)/max(.001,fellCrownGW.w));
- let loose=y-fellBendGW.z*out_*out_-(fellBendGW.w-1.)*out_*sqrt(out_)*max(0.,y-fellBendGW.x-.2);
+ let out_=fellReachGW(length(v-fellCrownGW.xyz));
+ let loose=y-fellBendGW.z*out_*out_-fellSagGW(out_,y);
  let floor_=fellBendGW.x+.04+.22*out_*fellHashGW(floor(v*7.));let soft=.1;let d=(loose-floor_)/soft;
  let held=floor_+soft*select(log(1.+exp(d)),d,d>14.);
  return v+fellUpGW(piece)*((held-y)/size);}
@@ -65,10 +67,14 @@ fn brokenRayGW(e:vec3f,r:vec3f,isLight:bool)->PalmTrace{
    if fellCulledGW(piece,low.xyz*size*1000.,high.xyz*size*1000.){i=u32(low.w);continue;}
    var bmin=low.xyz;var bmax=high.xyz;
    if bending{
-    let mid=(bmin+bmax)*.5-pivot_;let half_=dot(abs(up),(bmax-bmin)*.5);let centre=height+size*dot(up,mid);
-    let rise=up*(max(0.,fellBendGW.x+.45-centre+size*half_)/size);
-    let drop=-up*((abs(fellBendGW.z)+(fellBendGW.w-1.)*max(0.,centre+size*half_-fellBendGW.x))/size);
-    bmin+=min(vec3f(0.),min(rise,drop));bmax+=max(vec3f(0.),max(rise,drop));}
+    let mid=(bmin+bmax)*.5;let halfB=(bmax-bmin)*.5;let half_=size*dot(abs(up),halfB);let centre=height+size*dot(up,mid-pivot_);
+    let span=length(halfB);let apart=length(mid-fellCrownGW.xyz);
+    let lowY=centre-half_;let highY=centre+half_;
+    let far_=fellReachGW(apart+span);let near_=fellReachGW(apart-span);
+    let deep=max(-fellSagGW(far_,highY)-abs(fellBendGW.z)*far_*far_,fellBendGW.x+.04-highY);
+    let shallow=max(-fellSagGW(near_,lowY)+abs(fellBendGW.z)*far_*far_,fellBendGW.x+.04+.22*far_+.07-lowY);
+    let down=up*(deep/size);let lift=up*(shallow/size);
+    bmin+=min(down,lift);bmax+=max(down,lift);}
    let a=(bmin-o)*inv;let b=(bmax-o)*inv;let nearB=min(a,b);let farB=max(a,b);
    if max(max(nearB.x,nearB.y),max(nearB.z,.025/size))>min(min(farB.x,farB.y),min(farB.z,hit.t/size)){i=u32(low.w);continue;}
    i+=2u;

@@ -8,7 +8,6 @@ fn phoneBakeGW(p:Pixel)->vec4f{
  let world=gridB()+v;
  let delta=world-eyeB().xz;
  let ax=controls[9].xy;
-
  let edge=max(abs(v.x),abs(v.y));let pad=select(1.,6.,edge>=30.);
  let alongGW=dot(delta,ax*vec2f(1.,-1.));
  let acrossGW=abs(dot(delta,ax.yx));let tilt=controls[9].zw;
@@ -41,7 +40,6 @@ fn pocketFlameGW(p:Pixel)->vec4f{
  return vec4f(c.rgb*(1.-flame.a)+flame.rgb,c.a);}
 fn pocketLightGW(p:Pixel)->vec4f{return softOverGW(softPocketGW(p),p.px,p.uv,select(1e5,textureSampleLevel(phoneDistanceGW,linearSampler,p.uv,0.).x,textureSampleLevel(phoneDistanceGW,linearSampler,p.uv,0.).x>0.));}
 fn softPocketGW(p:Pixel)->vec4f{
-
  let dim=vec2f(textureDimensions(phoneDistanceGW));let tc=p.uv*dim-.5;
  let taps=textureGather(0,phoneDistanceGW,linearSampler,p.uv);
  let low=min(min(taps.x,taps.y),min(taps.z,taps.w));let high=max(max(taps.x,taps.y),max(taps.z,taps.w));
@@ -49,14 +47,15 @@ fn softPocketGW(p:Pixel)->vec4f{
  if high-low>max(.018,.035*low){d=pocketRayGW(p).x;}
  let r=viewRay(p.uv);let sun=normalize(vec3f(.187,.068,-1.));
  let tree=textureSampleLevel(groveView,nearestSampler,p.uv,0.);
- if tree.w>.01&&tree.w<min(179.,select(d,160.,d<0.)){return vec4f(plantAirGW(tree.rgb,r,tree.w)*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
-
+ let vignette=1.-.24*dot(p.uv-.5,p.uv-.5);let wood=coastView[cvEyeGW].w>=0.;
+ if tree.w>.01&&tree.w<min(179.,select(d,160.,d<0.)){
+  var near=plantAirGW(tree.rgb,r,tree.w)*vignette;if wood&&tree.w>19.{near=canopyOverGW(near,p.uv,tree.w);}
+  return vec4f(near,1.);}
  var sky=vec3f(0.);if d<=0.{sky=openViewGW(eyeB(),r);}var rgb=sky;
- if d<=0.&&coastView[cvEyeGW].w>=0.{return vec4f(sky*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}
+ if d<=0.&&wood{return vec4f(canopyOverGW(sky*vignette,p.uv,360.),1.);}
  if d>0.{
  let q=alongGW(eyeB(),r,d);let u=q.xz;let b=terrainB(u);let g=.04+.002*d;
  var norm=vec3f(0.);
-
  let local=u-gridB();
  let x=vec2f(g,0.);if d>210.{norm=vec3f(bed(u-x)-bed(u+x),0.,bed(u-x.yx)-bed(u+x.yx));}else{norm=vec3f(phoneLevelGW(local-x)-phoneLevelGW(local+x),0.,phoneLevelGW(local-x.yx)-phoneLevelGW(local+x.yx));}
  let wave=smoothstep(.002,.09,b.y);var rip=vec3f(0.);if wave>0.&&distance(u,controls[2].xy)<15.9{rip=lensB(u,wave);}
@@ -75,4 +74,5 @@ fn softPocketGW(p:Pixel)->vec4f{
  rgb=airGW(rgb,r,d);if d>31.{rgb=farBlendGW(rgb,eyeB(),r,d);}}
  if coastView[cvEyeGW].w<0.{rgb=mix(vec3f(.005,.15,.18),rgb,exp(-max(0.,select(d,20.,d<0.))*.81));}
  if !all(rgb>=vec3f(0.))||!all(rgb<vec3f(100.)){rgb=mix(vec3f(.025,.19,.21),skyB(r),.36);}
- return vec4f(rgb*(1.-.24*dot(p.uv-.5,p.uv-.5)),1.);}`
+ rgb*=vignette;if wood&&d>19.{rgb=canopyOverGW(rgb,p.uv,d);}
+ return vec4f(rgb,1.);}`

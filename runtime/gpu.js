@@ -9,7 +9,7 @@ const SLOT = 256;
 
 const SAMPLERS = {
   linearSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 },
-  repeatSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4, addressModeU: 'repeat', addressModeV: 'repeat' },
+  repeatSampler: { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4, addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' },
   nearestSampler: {},
 };
 
@@ -102,8 +102,22 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     }
     return Boolean(texture);
   };
+  const uploadVolume = async (name, spec) => {
+    const { edge, pitch, columns } = spec.volume;
+    const bitmap = await createImageBitmap(await (await asset(spec.source)).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    const atlas = device.createTexture({ size: [bitmap.width, bitmap.height], format: spec.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT });
+    device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: atlas }, [bitmap.width, bitmap.height]);
+    const texture = device.createTexture({ label: name, size: [edge, edge, edge], dimension: '3d', format: spec.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const encoder = device.createCommandEncoder();
+    for (let layer = 0; layer < edge; layer++) encoder.copyTextureToTexture({ texture: atlas, origin: [layer % columns * pitch, Math.floor(layer / columns) * pitch] }, { texture, origin: [0, 0, layer] }, [edge, edge, 1]);
+    device.queue.submit([encoder.finish()]);
+    atlas.destroy();
+    images.set(name, texture.createView());
+    loadedTextures.push(texture);
+  };
   const upload = async (name, spec) => {
     if (await uploadCompressed(name, spec)) return;
+    if (spec.volume) return uploadVolume(name, spec);
     if (spec.raw) {
       const { size: [width, height], offset } = spec.raw;
       const texture = device.createTexture({ label: name, size: [width, height], format: spec.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -129,7 +143,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   const streamed = pictures.filter(([, spec]) => spec.later && !eager);
   const uploading = Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
   for (const [name, spec] of streamed) {
-    const stand = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    const stand = device.createTexture({ size: [1, 1, 1], dimension: spec.volume ? '3d' : '2d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
     device.queue.writeTexture({ texture: stand }, new Uint8Array(spec.later), { bytesPerRow: 4 }, [1, 1]);
     images.set(name, stand.createView());
   }
@@ -178,7 +192,8 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
       } else if (used in samplers) {
         bind('var ' + used + ':sampler', { sampler: {} }, () => samplers[used]);
       } else {
-        bind('var ' + used + ':texture_2d<f32>', { texture: {} }, () => images.get(used) ?? screens.get(used).view);
+        const viewDimension = textureSpecs[used]?.volume ? '3d' : '2d';
+        bind('var ' + used + ':texture_' + viewDimension + '<f32>', { texture: { viewDimension } }, () => images.get(used) ?? screens.get(used).view);
       }
     }
 
@@ -356,7 +371,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     for (const texture of loadedTextures) {
       const astc = texture.format.match(/^astc-(\d+)x(\d+)/);
       const block = astc ? 16 / (astc[1] * astc[2]) : texture.format.startsWith('bc') ? 1 : bytesPerTexel[texture.format];
-      bytes += texture.width * texture.height * block * (texture.mipLevelCount > 1 ? 4 / 3 : 1);
+      bytes += texture.width * texture.height * texture.depthOrArrayLayers * block * (texture.mipLevelCount > 1 ? 4 / 3 : 1);
     }
     return Math.round(bytes);
   }
