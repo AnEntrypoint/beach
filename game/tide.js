@@ -119,7 +119,7 @@ fn spectrumB(p:vec2f,t:f32)->vec3f{
  let packetB=.5+.5*sin(1.18*(.62*cos(a)+.38*cos(b)+.27*sin(c)));
  let envelope=mix(.98,.56+.67*packetB,split);
  let crest=crestShapeGW(x,waveNo);
- let heightB=select(.92+.53*diceLL(vec2f(waveNo,17.)),2.18,big)*envelope*crest.y;
+ let heightB=select(.78+.85*diceLL(vec2f(waveNo,17.)),2.+.6*diceLL(vec2f(waveNo,73.)),big)*envelope*crest.y;
  let raw=fract(phaseB)*34.;
  let window=smoothstep(0.,6.,raw)*(1.-smoothstep(20.,32.,raw));
  let delay=split*(2.14*sin(.276*x+seed)+.86*sin(.478*x+seed2));

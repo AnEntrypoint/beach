@@ -1,5 +1,11 @@
 export const passes=[
 {shader:'groundBakeGW',count:262144},
+{sim:true,shader:'curlLevelPassGW',count:65536},
+{sim:true,shader:'curlRawPassGW',count:65536},
+{sim:true,shader:'curlWidePassGW',count:65536},
+{sim:true,shader:'curlSettlePassGW',count:65536},
+{sim:true,shader:'curlKeepPassGW',count:65536},
+{shader:'meshRowPassGW',count:385},
 {shader:'meshVertexGW',count:172865},
 {shader:'meshVertGW',raster:{fragment:'meshFragGW',color:'hitMapGW',depth:'meshDepthGW',args:'meshArgsGW',indices:'meshIndexGW',offset:0,draws:1}},
 {shader:'carryFoamGW',count:9216},

@@ -34,7 +34,7 @@ Porting into the bevy multiplayer game (constraints, state classes, bad-network 
 
 ## Simulation invariants
 
-- There is no overturning lip, on purpose: the owner asked for one only at full fidelity. A shape bent at render time from detected fronts popped and jittered, and the solver cannot drive a real one: it is a depth-averaged height field with no vertical velocity, and at steep fronts the water is almost never faster than `sqrt(g h)` (median 0.3, 0.05% above 1). Do not add a render-time curl or separate curl geometry again.
+- The curl is a render-only bend of the wide sea mesh, never separate geometry and never tracked or ranked wave fronts (both were tried and looked wrong). The solver is a depth-averaged height field and cannot overturn. A persistent 256² field of steepness, lean, trough and crest (the `curl*PassGW` sim passes) drives `curlBendGW`: the upper part of a steep face shears forward and drops a little, so height only ever comes from the sim; the drop stays small enough that the profile cannot cross itself. `curlWarpGW` pulls water, ripple and foam coordinates toward the crest (stretched in front, condensed at the lip, weaker behind); geometry normals and terrain stay on unwarped coordinates. `meshRowPassGW` moves mesh rows toward bent spots. The phone ray march has no curl.
 - Only the offshore boundary is forced; the bed steers the bore inland, and no crest is seeded on the beach.
 - Exchanges between neighbouring columns are pairwise equal and opposite, so mass and momentum are conserved.
 - A level lake stays still on a slope (hydrostatic reconstruction in `faceSW`).

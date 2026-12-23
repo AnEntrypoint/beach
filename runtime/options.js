@@ -32,6 +32,6 @@ export function readOptions(search) {
     woodcraft: query.get('woodcraft') === '1',
     room: bench ? '' : (query.get('room') ?? '').trim().slice(0, 40),
     relay: query.get('relay') ?? '',
-    looks: [query.get('sky') === 'planet' && 'sky', query.get('curve') === '1' && 'curve', !bench && (query.get('room') ?? '').trim() && 'room', query.get('props') === '1' && 'props'].filter(Boolean),
+    looks: [query.get('sky') === 'planet' && 'sky', query.get('curve') === '1' && 'curve', !bench && (query.get('room') ?? '').trim() && 'room', query.get('props') === '1' && 'props', query.get('curl') === '1' && 'curl'].filter(Boolean),
   };
 }
