@@ -288,7 +288,7 @@ fn carryFoamGW(i:u32){
   let at=(vec2f(node)+(vec2f(f32(k%5),f32(k/5))-2.)*.3)*CARRY_STEP_GW;
   let j=vec2i(floor((at-gridB()+16.)*12.));if any(j<vec2i(0))||any(j>=vec2i(384)){continue;}
   let n=idx(j);if shore[n].y<=.003{continue;}
-  stream+=alignedfizz[294912u+n].yz;wet+=1.;
+  stream+=curGW(u32(n)).xy;wet+=1.;
   let gas=foamNowGW(n);let drive=fdGW(n);
   let weight=.00002+gas.y+gas.z;
   sum+=weight*mix(drive.xy,drive.zw,gas.z/max(.00001,gas.y+gas.z));deep+=weight*shore[n].y;total+=weight;}
