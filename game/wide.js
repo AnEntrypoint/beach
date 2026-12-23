@@ -83,24 +83,24 @@ fn curlKernelGW(x:f32)->f32{let q=max(0.,1.-x*x);return pow(q*q,6.);}
 fn curlWidePassGW(i:u32){
  if !curlOnGW(){return;}
  let c=curlCellGW(i);var sum=vec4f(0.);var way=vec4f(0.);
- for(var k=-12;k<=12;k++){
+ for(var k=-18;k<=18;k++){
   let at=c+vec2i(k*4,0);if !curlInsideGW(at){continue;}
-  let share=curlKernelGW(f32(k)/13.);let slot=curlSlotGW(at);
+  let share=curlKernelGW(f32(k)/19.);let slot=curlSlotGW(at);
   sum+=share*curlRawGW[slot];way+=share*curlRawGW[slot+65536u];}
- curlWideGW[i]=sum/3.;curlWideGW[i+65536u]=way/3.;}
+ curlWideGW[i]=sum/4.4;curlWideGW[i+65536u]=way/4.4;}
 
 fn curlSettlePassGW(i:u32){
  if !curlOnGW(){return;}
  let c=curlCellGW(i);var sum=vec4f(0.);var way=vec4f(0.);
- for(var k=-12;k<=12;k++){
+ for(var k=-18;k<=18;k++){
   let at=c+vec2i(0,k*4);if !curlInsideGW(at){continue;}
-  let share=curlKernelGW(f32(k)/13.);let slot=curlSlotGW(at);
+  let share=curlKernelGW(f32(k)/19.);let slot=curlSlotGW(at);
   sum+=share*curlWideGW[slot];way+=share*curlWideGW[slot+65536u];}
  let p=(vec2f(c)+.5)/8.;let off=abs(p-gridB());
  let window=(1.-smoothstep(10.,14.5,off.x))*(1.-smoothstep(10.,14.5,off.y));
  var next=vec4f(0.);var toward=vec4f(0.);
  if sum.x>1e-18{
-  let amount=pow(sum.x/3.,1./6.);
+  let amount=pow(sum.x/4.4,1./6.);
   let depth=.2*(curlWaterGW(p).y+curlWaterGW(p+vec2f(.3,0.)).y+curlWaterGW(p-vec2f(.3,0.)).y+curlWaterGW(p+vec2f(0.,.3)).y+curlWaterGW(p-vec2f(0.,.3)).y);
   let held=amount*window*smoothstep(.01,max(.08,.6*amount),depth)*smoothstep(0.,.08,curlWaterGW(p).y);
   next=vec4f(1.,sum.yz/sum.x,0.)*held;toward=vec4f(way.xy/sum.x*held,0.,0.);}
@@ -137,9 +137,9 @@ fn curlRiseGW(field:FieldGW,h:f32)->vec2f{
  return vec2f(.75+.25*over,(1.-over*over)/field.tall);}
 fn curlBendGW(field:FieldGW,h:f32,slope:vec2f)->BendGW{
  let rise=curlRiseGW(field,h);let e=rise.x;let e2=e*e;
- let low=saturate(1.-e);let lean=field.amount*(e2-.4*low*low);let sink=field.amount*(.1*e2*e+.18*low*low);
- let climb=field.amount*(2.*e+.8*low)*rise.y;let fold=1.-field.amount*(.3*e2-.36*low)*rise.y;
- let drag=e2-.4*low*low;let turnX=climb*slope.x+drag*field.rise.x;let turnZ=climb*slope.y+drag*field.rise.y;
+ let low=saturate(1.-e);let drag=e2*e-.45*low*low-.3*e*low;let lean=field.amount*drag;let sink=field.amount*(.15*e2*e+.18*low*low);
+ let climb=field.amount*(3.*e2+.9*low-.3*(1.-2.*e))*rise.y;let fold=1.-field.amount*(.45*e2-.36*low)*rise.y;
+ let turnX=climb*slope.x+drag*field.rise.x;let turnZ=climb*slope.y+drag*field.rise.y;
  let way=vec3f(field.way.x,0.,field.way.y);
  let acrossX=vec3f(1.,slope.x*fold,0.)+way*turnX;
  let acrossZ=vec3f(0.,slope.y*fold,1.)+way*turnZ;
@@ -160,12 +160,14 @@ fn meshWayGW(column:u32)->vec2f{
 fn meshRowPassGW(column:u32){
  let eye=eyeB().xz;let way=meshWayGW(column);
  var total:array<f32,225>;total[0]=0.;
+ var last=highB(eye);var near=0.;
  for(var n=1u;n<225u;n++){
-  let p=eye+way*meshReachGW(f32(n)*2.-1.);
+  let far=meshReachGW(f32(n)*2.-1.);let p=eye+way*far;
+  let level=highB(p);let steep=abs(level-last)/max(.02,far-near);last=level;near=far;
   var busy=0.;
   if coastBlendB(p)<=0.{let field=curlFieldGW(p);if field.amount>0.{
    let rise=curlRiseGW(field,curlSeaGW(p));busy=min(1.,2.*field.amount*rise.x/field.tall+.3*field.amount);}}
-  total[n]=total[n-1u]+1.+9.*busy;}
+  total[n]=total[n-1u]+1.+9.*busy+20.*smoothstep(.15,1.4,steep);}
  var at=1u;
  for(var row=0u;row<449u;row++){
   let goal=total[224]*f32(row)/448.;
@@ -366,7 +368,7 @@ fn beachSceneGW(p:Pixel)->vec4f{
  else{
   var q=alongGW(e,r,l);
   let edge=coastBlendB(q.xz);
-  let shift=select(vec2f(0.),found.yz,edge<=0.);let bent=any(shift!=vec2f(0.));
+  let shift=select(vec2f(0.),found.yz,curlOnGW()&&edge<=0.);let bent=any(shift!=vec2f(0.));
   let m=q.xz-shift;var level=q.y;if bent{level=highB(m);}
   let base=terrainB(m);let skin=min(.023,max(0.,base.w));
   var depth=mix(base.y,max(0.,level-base.x-skin),smoothstep(.014,.085,base.y));
@@ -419,7 +421,7 @@ fn beachSceneGW(p:Pixel)->vec4f{
     if mass>.00012||crash>.001{
      let lace=foamMaterialGW(m,vec2f(0.),footprint);
      let present=smoothstep(.00012,.0012,mass+crash*.002)*max(smoothstep(.003,.009,base.y),smoothstep(.00012,.00047,gas.z)*smoothstep(.2,.36,base.z));
-     var held_=0.;if curlOnGW(){let field=curlFieldGW(m);if field.amount>0.{held_=smoothstep(0.,.5,field.amount)*smoothstep(.1,.7,-dot(slope,field.way))*(1.-smoothstep(.55,.92,curlRiseGW(field,level).x));}}
+     var held_=0.;if curlOnGW(){let field=curlFieldGW(m);if field.amount>0.{held_=smoothstep(0.,.3,field.amount)*smoothstep(0.,.35,-dot(slope,field.way))*(1.-smoothstep(.82,1.,curlRiseGW(field,level).x));}}
      let fill=max(mass/(mass+.009),crash*.76)*present*(1.-held_);
      let soft=.035+min(.12,footprint*2.5);
      let cover=smoothstep(1.-fill-soft,1.-fill+soft,lace.field)*smoothstep(.008,.03,fill)*(1.-.92*smoothstep(.3,.85,steep));
