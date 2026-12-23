@@ -203,12 +203,12 @@ fn capTapGW(n:u32,factor:f32)->f32{
  let f=earlierGW(n);let split=splitFoamGW(f,n,factor);if split<=0.{return f.z;}return f.z+split*survivesGW(n);}
 fn stirPotentialGW(p:vec2f,t:f32)->f32{
  let turned=mat2x2f(.8,.6,-.6,.8)*p;
- return .62*foamNoise(turned*.85+vec2f(.11,-.07)*t)+.24*foamNoise(mat2x2f(.28,.96,-.96,.28)*p*2.3+vec2f(-.19,.23)*t);}
+ return .62*foamNoise(turned*.85)+.24*foamNoise(mat2x2f(.28,.96,-.96,.28)*p*2.3);}
 fn stirGW(p:vec2f,t:f32)->vec2f{let e=vec2f(.09,0.);
  return vec2f(stirPotentialGW(p+e.yx,t)-stirPotentialGW(p-e.yx,t),stirPotentialGW(p-e,t)-stirPotentialGW(p+e,t))/(2.*e.x);}
 fn patchyDepositGW(p:vec2f,t:f32)->f32{
  let turned=mat2x2f(.6,.8,-.8,.6)*p;
- let coarse=foamNoise(turned*1.15+vec2f(.31,.17)*t);let fine=foamNoise(mat2x2f(.96,.28,-.28,.96)*p*3.1-vec2f(.23,-.41)*t);
+ let coarse=foamNoise(turned*1.15);let fine=foamNoise(mat2x2f(.96,.28,-.28,.96)*p*3.1);
  return .04+2.6*smoothstep(.38,.72,.66*coarse+.34*fine);}
 fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  if controls[3].w>0.{return vec4f(0.);}
@@ -243,7 +243,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
   liveSample.x*=heldGW;liveSample.z*=heldGW;}
  let prev=vec4f(0.,liveSample.x,0.,liveSample.y);
  let place=(vec2f(j)+.5)/12.-16.+gridB();let now=controls[1].x;
- let eddy=stirGW(place,now)*smoothstep(.012,.11,depthF)*(.22+.5*smoothstep(.08,.9,length(v.xy)));
+ let eddy=stirGW(place,now)*smoothstep(.012,.11,depthF)*.72*smoothstep(.02,.9,length(v.xy));
  let trailP=vec2f(j)-12.*tick*(flowHere.zw+eddy);let tr=vec2i(floor(trailP));let tw=fract(trailP);
  let residue=mix(mix(capTapGW(idx(tr),factor),capTapGW(idx(tr+ex),factor),tw.x),mix(capTapGW(idx(tr+ez),factor),capTapGW(idx(tr+1),factor),tw.x),tw.y);
 
@@ -423,7 +423,7 @@ fn movePatchB(i:u32,stageB:i32)->vec4f{
  let cost=dot(d,d);if cost<score&&cost<4.8{score=cost;label=a.zw+d/12.;}}}
  best=vec4f(centre,label);}
  return best;}
-fn transportPatchGW(i:u32,stageB:i32)->vec4f{let j=vec2i(i32(i%N),i32(i/N));let best=vec4f(-20.);if stageB<2{let tile=j/8;let reach=stageB+1;let lo=max(vec2i(0),j-reach)/8;let hi=min(vec2i(383),j+reach)/8;
+fn transportPatchGW(i:u32,stageB:i32)->vec4f{let j=vec2i(i32(i%N),i32(i/N));let best=vec4f(-20.);if stageB<2{let reach=stageB+1;let lo=max(vec2i(0),j-reach)/8;let hi=min(vec2i(383),j+reach)/8;
  if (dryBlocksGW[4608+lo.x+48*lo.y]|dryBlocksGW[4608+lo.x+48*hi.y]|dryBlocksGW[4608+hi.x+48*lo.y]|dryBlocksGW[4608+hi.x+48*hi.y])==0u{return best;}}
 return movePatchB(i,stageB);}
 fn openStrand(i:u32){if i<147456u{alignedfizz[294912u+i]=openStrandValue(vec4f(0.),i,0.);}}

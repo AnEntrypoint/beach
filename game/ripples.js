@@ -59,7 +59,7 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
    diag=priorRippleGW(j+select(vec2i(-left,-down),vec2i(right,up),back),diagonal,shift);}}
  let prev=mix(mix(old,select(l,r,back.x),f.x),mix(select(b,u,back.y),diag,f.x),f.y);
 
- let parity=(j%2)==vec2i(1);let d=select(vec2i(-1),vec2i(1),parity);
+ let parity=(j%2)==vec2i(1);
  let wetX=(u32(patchInfo.w)&select(1u,2u,parity.x))!=0u;
  let wetY=(u32(patchInfo.w)&select(4u,8u,parity.y))!=0u;
  let inner=select(vec2f(r.x,u.x),vec2f(l.x,b.x),parity);

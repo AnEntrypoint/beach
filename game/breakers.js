@@ -55,7 +55,7 @@ fn observeWaterGW(i:u32){
  beachWaterGW[512]=vec4f(shore[k].yz,curGW(k).xy);
  beachWaterGW[513]=vec4f(controls[9].yx,1.55+max(0.,shore[k].x)-waterCell(cell),observeGW[0].x);}
 }`
-export const surfStats={reads:0,voices:0,steps:0,under:false,opening:0,level:0}
+export const surfStats={reads:0,under:false}
 let seed=24391
 function noise(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/2147483648-1}
 const clamp=x=>Math.max(0,Math.min(1,x))
@@ -80,7 +80,7 @@ function* bed(kind){
  for(let j=0;j<128;j++)a[j]=a[j]*j/128+a[len-1]*(1-j/128)
  }
  const src=context.createBufferSource(),gain=context.createGain(),pan=context.createStereoPanner()
- src.buffer=b;src.loop=true;gain.gain.value=0;src.connect(gain);gain.connect(pan);pan.connect(kind===4?master:filter);src.start();surfStats.voices++
+ src.buffer=b;src.loop=true;gain.gain.value=0;src.connect(gain);gain.connect(pan);pan.connect(kind===4?master:filter);src.start()
  return {src,gain,pan}
 }
 function init(){
@@ -96,7 +96,7 @@ function mix(){
  opening=Math.max(opening,water[j+2]);const pan=(x*water[2052]+z*water[2053])/Math.sqrt(dist2)
  for(let k=0;k<4;k++){let power=water[i*4+k]/(4+dist2);energy[k]+=power;position[k]+=power*pan}
  }
- const under=water[2054]<0;surfStats.under=under;surfStats.opening=opening
+ const under=water[2054]<0;surfStats.under=under
  smooth(filter.frequency,under?465:Math.min(11900,2200*Math.pow(5,opening)),.035);smooth(edge.gain,under?0:8*Math.max(0,opening-1),.04)
  for(let k=0;k<bands.length;k++){
  let v=bands[k],e=energy[k],drive=Math.sqrt(e),level=[.32,.26,.25,.21][k]*drive/(1+.55*drive)
@@ -104,7 +104,6 @@ function mix(){
  smooth(v.gain.gain,level,level>v.gain.gain.value?.046:.27);smooth(v.pan.pan,.89*position[k]/(.0001+e),.085)
  smooth(v.src.playbackRate,.89+.17*clamp(drive)+.047*opening,.19)
  }
- surfStats.level=energy[0]+energy[1]+energy[2]+energy[3]
 }
 function stepSound(side,vx,vz){
  let d=water[2048];if(d>=.56||surfStats.under)return
@@ -118,7 +117,7 @@ function stepSound(side,vx,vz){
  if(wet>0)for(let j=0;j<15;j++){
  const start=Math.floor(600+(noise()+1)*1600),span=Math.floor(1200+700*noise());let l=0
  for(let i=0;i<span;i++){l+=.24*(noise()-l);a[start+i]+=wet*.006*(.6+push)*Math.sin(Math.PI*i/span)*l}}
- let s=context.createBufferSource(),p=context.createStereoPanner(),g=context.createGain();s.buffer=b;p.pan.value=side*.24;g.gain.value=clamp((.56-d)/.32);s.connect(p);p.connect(g);g.connect(master);s.onended=()=>{s.disconnect();p.disconnect();g.disconnect()};s.start();surfStats.steps++
+ let s=context.createBufferSource(),p=context.createStereoPanner(),g=context.createGain();s.buffer=b;p.pan.value=side*.24;g.gain.value=clamp((.56-d)/.32);s.connect(p);p.connect(g);g.connect(master);s.onended=()=>{s.disconnect();p.disconnect();g.disconnect()};s.start()
 }
 let building,brushJob
 export function hearSurf(start,step,dig,x,z,dt){

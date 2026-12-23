@@ -397,7 +397,6 @@ fn puff(p:vec2f,seed:u32)->f32{
  for(var y=-1;y<=1+lim.x;y++){for(var x=-1;x<=1+lim.x;x++){let c=i+vec2i(x,y);let h=rnd3(c,seed);
   best=min(best,length(p-vec2f(c)-h.xy)-.18*h.z);}}
  return clamp(1.-best*best*1.25,0.,1.);}
-struct Cloud{field:f32,base:f32}
 fn cumulusField(l:vec2f,r:vec2f,seed:u32,fine:bool)->f32{
  var warp=vec2f(0.);
  for(var j=0;j<2+lim.x;j++){warp[j]=noise(l/23.,vec2i(4096),seed+1u+u32(j));}

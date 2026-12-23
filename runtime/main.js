@@ -43,7 +43,6 @@ async function start() {
     on: (type, handler) => listeners[type].push(handler),
     having: (...names) => things.filter(thing => names.every(name => name in thing)),
     spawn: boxes.spawn,
-    destroy: boxes.destroy,
     files: { bytes: async path => new Uint8Array(await (await asset(path)).arrayBuffer()) },
   });
 

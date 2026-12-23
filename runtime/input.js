@@ -194,9 +194,5 @@ export function createBoxes(layer) {
       layer.appendChild(element);
       return box;
     },
-    destroy(box) {
-      boxes.delete(box);
-      box.element?.remove();
-    },
   };
 }

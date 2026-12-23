@@ -31,7 +31,6 @@ export function strandPlant(g, variant) {
       const height = (skirt ? .19 : .32) + .105*r()
       const reach = skirt ? .14+.072*r() : .035+.058*r()
       const width = height*(.82+r()*.34)
-      const face = a + 1.57 + (r()-.5)*.62
       const twist = (r()-.5)*.78
       const tone = .69+.32*r()+(skirt ? .12 : 0)
       for(let j=0;j<7;j++){

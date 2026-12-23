@@ -1,4 +1,3 @@
-export const schema='bool'; export const local=true
 export const shader=`
 fn diceLL(p:vec2f)->f32{var a=fract(vec3f(p.xyx)*vec3f(.1031,.103,.0973));a+=dot(a,a.yzx+33.33);return fract((a.x+a.y)*a.z);}
 fn gust(c:vec3f,u:vec2f,t:f32)->vec3f{

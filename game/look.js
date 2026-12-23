@@ -15,7 +15,7 @@ fn terrainB(p:vec2f)->vec4f{
 fn joinedB(p:vec2f)->f32{
  let uv=(p-gridB()+vec2f(16.,13.))*6.;
  if any(uv<vec2f(0.))||any(uv>=vec2f(191.,107.)){return 0.;}
- let j=vec2u(floor(uv));let i=j.x+j.y*192u;let f=fract(uv);
+ let j=vec2u(floor(uv));let f=fract(uv);
 
  let ax=.5*(1.-f)*(1.-f);let bx=.5+f-f*f;let cx=.5*f*f;
  let wx=vec3f(ax.x,bx.x,cx.x);
@@ -231,8 +231,8 @@ fn sheetSampleB(point:vec2f)->SheetSampleB{
  let p=(point-gridB()+16.)*12.-.5;let c=vec2i(floor(p+.5));
  var s:SheetSampleB;
  let classGW=washClassGW(c);
- if classGW.z==0.{let stateGW=boilAtB(p);s.countGW=1;s.slots[0].z=1.;s.slots[0]=vec3f(vec2f(0.),s.slots[0].z);s.motion=vec3f(0.,0.,controls[1].x*1.8*controls[5].y+stateGW.x);s.broad=stateGW.z;s.boil=stateGW.y*saturate((controls[6].x-1.)*.65);s.gain=1.;return s;}
- var total=0.;var power=0.;var mean=vec2f(0.);
+ if classGW.z==0.{let stateGW=boilAtB(p);s.countGW=1;s.slots[0].z=1.;s.slots[0]=vec3f(vec2f(0.),s.slots[0].z);s.motion=vec3f(0.,0.,stateGW.x);s.broad=stateGW.z;s.boil=stateGW.y*saturate((controls[6].x-1.)*.65);s.gain=1.;return s;}
+ var total=0.;var power=0.;
 
  for(var k=0;k<9;k++){
  let j=c+vec2i(k%3-1,k/3-1);let a=coastView[cvSurfGW+idx(j)];if a.w<=.5{continue;}
@@ -249,7 +249,7 @@ fn sheetSampleB(point:vec2f)->SheetSampleB{
  if s.countGW>1{let axis=vec2i(1,0);let flow=curGW(idx(c)).xy;let delta=curGW(idx(c+axis)).xy-curGW(idx(c-axis)).xy;let crossFlow=curGW(idx(c+axis.yx)).xy-curGW(idx(c-axis.yx)).xy;
  let coherence=1.-smoothstep(.0001,.026,dot(delta,delta)+dot(crossFlow,crossFlow));let settled=1.-smoothstep(.001,.04,dot(flow,flow));tol+=coherence*mix(.00085,.00165,settled);singleRadiusGW=.16*tol+coherence*mix(.00065,.0012,settled);}
  let boiling=boilAtB(p);
- let clockB=controls[1].x*1.8*controls[5].y+boiling.x;
+ let clockB=boiling.x;
  if s.countGW==1&&total>.00001{s.slots[0].z=1.;s.motion=vec3f(s.slots[0].xy,clockB);s.boil=boiling.y*saturate((controls[6].x-1.)*.65);s.broad=boiling.z;s.gain=1.;return s;}
  if total>.00001&&s.countGW>1{var center=vec2f(0.);var spread=0.;
  for(var k=0;k<s.countGW;k++){let d=s.slots[k].xy-s.slots[0].xy;spread=max(spread,dot(d,d));center+=s.slots[k].xy*s.slots[k].z;}
@@ -319,21 +319,4 @@ let rib=.9+.13*cos(16.*atan2(shellP.y,1.+shellP.x));
 sand*=1.-.54*(1.-smoothstep(.6,1.34,length(shellP-vec2f(-rot.y,rot.x)*.42)));
 sand=mix(sand,nacre*rib*(1.-.43*lip)*(.9-.38*dot(shellP,vec2f(rot.y,rot.x))), (1.-smoothstep(.75,1.1,radius))*(1.-select(smoothstep(6.,10.,l),smoothstep(5.,8.,l),tierGW()>1u)));}}
 return sand;}
-fn cascadeGW(col:vec3f,q:vec3f,depth:f32,light:f32,t:f32,foot:f32)->vec3f{
- let drop=vec2f(terrainB(q.xz-vec2f(.16,0.)).x-terrainB(q.xz+vec2f(.16,0.)).x,terrainB(q.xz-vec2f(0.,.16)).x-terrainB(q.xz+vec2f(0.,.16)).x)/.32;
- let steep=length(drop);if steep<.3{return col;}
- let down=drop/steep;
- let site=(q.xz-gridB()+16.)*12.-.5;let j=vec2i(floor(site));let f=fract(site);
- let flow=mix(mix(curGW(idx(j)).xy,curGW(idx(j+vec2i(1,0))).xy,f.x),mix(curGW(idx(j+vec2i(0,1))).xy,curGW(idx(j+1)).xy,f.x),f.y);
- let pour=smoothstep(.3,.8,steep)*smoothstep(.005,.035,depth)*smoothstep(.04,.35,dot(flow,down))*(1.-smoothstep(.45,.9,depth));
- if pour<=0.{return col;}
- let across=dot(q.xz,vec2f(-down.y,down.x));let along=dot(q.xz,down)*1.3+(1.-q.y)*2.2;
- let fall=along-t*2.6;
- let cords=foamNoise(vec2f(across*9.+1.3*foamNoise(vec2f(across*2.3,fall*.7)),fall*1.15));
- let fine=foamNoise(vec2f(across*27.+foamNoise(vec2f(across*6.,fall*2.)),fall*3.4+7.));
- let keep=1.-smoothstep(.01,.05,foot);
- let white=smoothstep(.42,.75,cords*.68+mix(.5,fine,keep)*.32+.12*pour);
- let glassy=mix(col,vec3f(.12,.36,.36)*(.55+.75*light),.45*pour);
- let spray=vec3f(.78,.86,.9)*(.55+.55*light)*(.86+.3*fine*keep);
- return mix(glassy,spray,white*pour*.92);}
 `

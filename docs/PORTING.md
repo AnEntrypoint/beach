@@ -2,7 +2,7 @@
 
 Written 2026-12-22 from reading both trees. Nothing here was run, built or measured by the author.
 Paths starting `bevy:` are relative to the AnEntrypoint/bevy checkout (HEAD 23866c5 when read, being edited by others).
-Paths starting `beach:` are relative to this repo (uncommitted work in progress when read).
+Paths starting `beach:` are relative to this repo.
 
 Tags: **[M]** a measurement recorded in a repo, cited. **[C]** computed here from code constants.
 **[E]** estimate or judgement, not measured. **[U]** unverified claim or untested idea.
@@ -128,15 +128,11 @@ Consequences:
 
 Proposal. None of it exists yet unless section 1 says so.
 
-**Owner decision, 2026-12-22: the network stack stays as wireweave already works.** Section 3.1's star through a host, host election and any transport change below wireweave are not to be done. What remains usable is game-layer only: packet budgets, redundancy of events, shared time, prediction, join and interest handling.
+**Owner decision, 2026-12-22: the network stack stays as wireweave already works.** no star through a host, host election or transport change below wireweave. This section is game-layer only: packet budgets, redundancy of events, shared time, prediction, join and interest handling.
 
 ### 3.1 Topology and authority
-- **Star for data, mesh for survival.** Game traffic goes only to and from the host (`send_to`); other
-  links stay open with heartbeats so a new host is already connected. Fixes defect 1 together with
-  "accept tick frames only from the current host id and epoch".
-- Every peer runs the whole A simulation, so **any peer can become host** with no state transfer.
-- Bodies (B): **host simulates and replicates state**; clients interpolate. Do not roll Avian back: no
-  restore of its contact cache exists here. A and hero movement stay input-replayed and hashed.
+- The full mesh wireweave already makes, with no host for world layers: a grow-only set of events ordered by (room time, author, sequence), so any peer can relay or late-join any other (9.3).
+- Bodies (B): host owned and replicated by state; clients interpolate. Do not roll Avian back: no restore of its contact cache exists here. A and hero movement stay input-replayed and hashed.
 
 ### 3.2 Transport
 - Ticks, events and body states on the **unreliable** channel. Snapshots and lobby on the reliable one.
@@ -147,7 +143,7 @@ Proposal. None of it exists yet unless section 1 says so.
   so duplicates are harmless.
 - **Watermark:** "complete through tick T". Silence is information: below T, a tick with no event had none.
 - Client uplink uses the same scheme. The host stamps each accepted event with an apply tick.
-- ICE: supply STUN and own TURN servers. TURN over TCP brings stalls back; use it last. Use several relays.
+- ICE and relays: only through options wireweave already has.
 
 ### 3.3 Packet and byte budgets
 Layout [E]: header 24 B (kind, epoch, tick u32, watermark, ack, 8 B hash), event 12 B (kind, actor, seq
@@ -201,20 +197,16 @@ environment (K) and cosmetics (C) are untouched: the world looks the same on a b
   10-minute match takes about 44 s, so snapshots are needed eventually.
 - Repair: hash **per chunk and per subsystem**, not one number. A mismatch re-sends that chunk only.
 
-### 3.7 Disconnects and host loss
+### 3.7 Disconnects
 - Client offline: keep simulating K and C, freeze others, keep input queued for up to 2 s [E], then show
   it. On return apply missed events with their ages; fires are already at the right size.
-- Host silent for 2 s [E]: peers choose the connected seat with the highest confirmed tick, tie by key,
-  raise the **epoch**, clients resend unacked events. Bodies restart from the last received states.
-- A network split can make two hosts. On healing the lower (tick, key) side rejoins by snapshot and its
-  events are lost. Accept and say so to players. [U]
 
 ### 3.8 Interest on the planet
 Lockstep needs every event that touches simulated state, so split by layer:
 - Global, lockstep: heroes, orders, rules (small).
 - **Per-chunk layers** (sand, fire, plants), keyed like `fire_stage_map.rs` (face, i, j): a client holds
   chunks within a radius, gets a snapshot on entry, then that chunk's events. Spread across a chunk edge
-  is decided by the host and sent as an event, so no chunk needs its neighbours to stay deterministic.
+  is sent as an event, so no chunk needs its neighbours to stay deterministic.
 - Bodies: by distance and by whether they can touch the player; rate falls with distance.
 - Asleep bodies cost nothing: send one "rest" state, repeat until acked. Sleeping is fine for
   host-simulated bodies; it must be off or restored for any body that is ever rolled back.
@@ -232,25 +224,23 @@ Lockstep needs every event that touches simulated state, so split by layer:
 
 ## 4. Beach features
 
-Effort S, M, L is relative [E]. Recorded beach costs are few: CPU about 1 ms a frame, GPU is the limit,
-`photo` and `traceSeaGW` cost most, `photo` compiles in about 19 s cold ([M] `beach:AGENTS.md`). **No
-per-pass milliseconds are recorded in the repo**; measure with `?stats` before porting each row.
+Effort S, M, L is relative [E]. The GPU is the limit; the CPU takes about 1 ms a frame ([M] `beach:AGENTS.md`). **Per-pass costs of the current rasterised renderer are not recorded here**; measure with `?stats` before porting each row.
 
 | # | Feature (beach file) | Class | Port | Synced | Risk | Cost known | Effort |
 |---|---|---|---|---|---|---|---|
 | 1 | Tick clock, seed, CPU sea, wind (`tide.js spectrumB`) | K | `spectrumB` to Rust with `libm`, integer wave-number hash for `diceLL`; WGSL twin fed the tick | seed, start tick | every client today has its own clock | per sample: not measured | M |
-| 2 | Sky and atmosphere (`atmosphere.js`) **PENDING** | K sun, C pixels | bevy already has `planet_sky`; port differences only | time of day via tick | none | LUT asset 655 KB [C] | S |
-| 3 | Planet curvature r=63.6 km **PENDING** | C | already native in bevy; do not port the screen-space bend | nothing | authority must use chart coords | n/a | S |
-| 4 | Ocean look, optics, caustics (`look.js`) **PENDING** | C forced by K | replace `water.wgsl` shading by tier | nothing | frame budget | `traceSeaGW`, `photo` largest [M] | L |
+| 2 | Sky and atmosphere (`atmosphere.js`, `?sky=planet`) | K sun, C pixels | bevy already has `planet_sky`; port differences only | time of day via tick | none | LUT asset 655 KB [C] | S |
+| 3 | Planet curvature r=63.6 km (`?curve=1`) | C | already native in bevy; do not port the render bend | nothing | authority must use chart coords | n/a | S |
+| 4 | Ocean look, optics, caustics (`look.js`, `wide.js`, `ocean.js`) | C forced by K | replace `water.wgsl` shading by tier | nothing | frame budget | not measured | L |
 | 5 | Shallow water, swash (`tide.js`, `swash.js`) | C | camera-local compute window, offshore edge forced by row 1 | nothing | **must never push bodies or wet A cells** | 384x384 cells at 1/12 m = 32 m; over 50 sim passes at 60/30 Hz [C] | L |
 | 6 | Foam, bubbles, spray, ripples | C | after row 5 | nothing | none | included in 5 | M |
 | 7 | Sand digging and slumping (`tideStep`) | A + C | integer heightfield of deltas (i16 mm) over analytic ground, integer repose rule in chunks; GPU sand reads it; waves may redraw wet sand only cosmetically | dig events | GPU sand today depends on float water and frame dt | CPU CA: not measured | L |
 | 8 | Plants and wind sway (`bough.js`, `palmTree.js`) | K sway, C mesh | use bevy `planet_veg` placement; port bark, leaf, trace detail by tier | nothing | placement must come from CPU seed, not GPU | plant data quantised, 0.00% image change [M] | M |
-| 9 | Cutting (`fell.js` `chop`) | A | per plant {strikes, cut tick, direction, height}; fall pose closed form or integer integration from cut tick | chop events | float `aim`, variable dt, GPU readback of tree transforms | none | M |
-| 10 | Fire spread (`fell.js simulate`) | A + C | integer heat and burn per plant, fixed step, wind from row 1, sorted id order; flames stay GPU | ignite events | map iteration order, float, `Math.random` seeds (keep in C) | flame trace only while burning: not measured | M |
+| 9 | Cutting (`breakage.js`, `world.js`) | A | port the integer damage rules and the ordered 16-byte strike events (`docs/BREAKAGE.md`) | strike events | float source meshes and falling poses | strike under 1 ms CPU [M] | M |
+| 10 | Fire spread (`burning.js`, `world.js`) | A + C | port the integer fire grid; wind from row 1; flames stay GPU | ignite events | fire cell positions come from float transforms | flame pass 1.6 ms, two bushes [M] | M |
 | 11 | Cloth and jelly (`soft.js`) | C | compute, reacting to replicated positions and K wind | nothing; a tear or unpin would be an event | must not block or carry players | indirect passes, sleep when quiet: not measured; layer buffer 34 MB [C] | M |
 | 12 | Floating and grabbable bodies (`soft.js softNutGW`) | B if it matters, else C | Avian body, buoyancy from row 1 at sample points; visual bob offset from GPU water, at most 0.1 m | state while awake; grab events | **GPU float drives gameplay position today** | 32 rays or faces per body [E] | M |
-| 13 | Walking and collision (`walk.js`) | A | integer capsule against chart heightfield plus sand deltas and simplified plant capsules from CPU data | move orders | see section 5 | CPU part of 1 ms frame [M] | M |
+| 13 | Walking and collision (`walk.js`, `sand.js`, `placement.js`) | A | integer capsule against chart heightfield plus sand deltas and plant triangles from CPU data | move orders | see section 5 | CPU part of 1 ms frame [M] | M |
 | 14 | Textures (KTX2) and generated bake (`basis.js`, `bake.js`) | C | bevy asset packs; keep hashed names | nothing | wasm size gate; generated differs, so never sample textures for A | 32.7 MB in `game/cdn` including unfetched inputs [C] | S |
 | 15 | Quality tiers, resolution scaling (`options.js`, `scale.js`) | C | map to bevy settings | nothing | **tier must never change A, B, K**; today tier changes sim rate and grid | 5% difference accepted [M] | S |
 
@@ -269,21 +259,13 @@ Verification per row:
 | 12, 13 | host against interpolating client under section 7 profiles; error and correction size logged |
 
 ## 5. Beach behaviour that would break bevy's constraints as written
-1. `walk.js` `slide` collides with plant triangles whose transforms are **read back from the GPU**
-   (`fell.js refresh`, `treeBoxGW`, every 9th frame). Authority from GPU floats.
-2. Movement in `front.js step` integrates variable frame `dt` with `Math.sin` and `cos`.
-3. The two floating bodies, the cloth and the jelly are simulated only on the GPU and are pushed by GPU
-   water; the player can grab them. Two machines will disagree within seconds [E].
-4. Digging exists only in a float GPU buffer, is altered by the water sim, and lives in a 32 m window
-   (slots are reused as you walk, so distant digs are lost [U]).
-5. `walk.js ground()` copies the analytic bed and ignores digging: players walk on undug ground.
-6. Fire and felling are keyed by rounded float position, advance by frame time, iterate a `Map`, and are
-   lost on reload.
-7. The clock is per-page; bench mode, quality tier and frame pacing alter simulation steps.
-8. No event log: input acts directly on state.
+1. Movement in `front.js step` integrates variable frame `dt` with `Math.sin` and `cos`.
+2. The floating bodies, the cloth and the jelly are simulated only on the GPU and are pushed by GPU water; the player can grab them. They are cosmetic and two machines will disagree.
+3. Dug sand (`sand.js`) and falling poses are floats; a port needs integer forms.
+4. Wave erosion and slumping are GPU only and do not move the walked ground.
 
 ## 6. Order of work
-1. Fix defects 1-4 and 6 of 1.3, add STUN and TURN, move game traffic to the unreliable channel. Nothing
+1. Fix defects 1-4 and 6 of 1.3, move game traffic to the unreliable channel. Nothing
    else is testable over a bad link before this.
 2. Shared tick and seed; CPU sea and wind (row 1); planet water reads the tick.
 3. The lossy transport test harness (section 7).
@@ -322,9 +304,7 @@ Pass criteria, targets [E] to be replaced by measurements:
 - Join under 5 s on lossy, 30 s on thin. Host change under 5 s.
 - Payload bytes per second within section 3.3.
 
-## 8. Still pending or unverified
-- Sky, curvature and rendering are being changed in the beach by others (`atmosphere.js` is uncommitted);
-  rows 2-4 and every beach rendering cost must be re-read afterwards.
+## 8. Still unverified
 - All of 1.3 comes from reading; reproduce each with the harness before fixing.
 - No beach GPU timing per pass, no cross-platform determinism run for planet code, no bad-network run.
 
@@ -343,7 +323,7 @@ Pass criteria, targets [E] to be replaced by measurements:
 
 ### 9.2 Physics: avian or a mimic
 - The prototype mimics. Nothing in the beach needs shared contact solving yet: players collide only with static
-  plant triangles (`walk.js`), and felled or broken pieces follow their own scripted motion (`fell.js`).
+  plant triangles (`walk.js`), and felled or broken pieces are moved by `game/tumble.js`.
 - A small wasm crate with `avian3d` is worth it once pieces must rest on each other, pile up or be pushed by
   several players. Its size is not measured; [E] 0.5 to 1.2 MB gzipped, 4 to 10 s at the target bandwidth. The
   only measured artifact, bevy's `web/wasm-avian` demo, is 33 MB uncompressed because it carries a whole bevy app.
@@ -352,8 +332,8 @@ Pass criteria, targets [E] to be replaced by measurements:
 ### 9.3 What the prototype does (`?room=name`)
 - Transport: wireweave `DataSession.sendUnreliable` (`ordered:false, maxRetransmits:0`). No wireweave change is
   needed. Signalling is sealed with its `sessionSeal`, and the room name is hashed before it reaches a relay.
-- Topology: full mesh with no host, unlike section 3.1. The world layer is a grow-only set of 21 B events
-  (dig, reset, damage, ignite) keyed by (author, seq) and ordered by (room time, author, seq), so peers
+- Topology: full mesh with no host. The world layer is a grow-only set of events (21 B, plus 16 strike bytes for
+  damage and ignite; dig, reset, damage, ignite) keyed by (author, seq) and ordered by (room time, author, seq), so peers
   converge whatever the arrival order and any peer can relay or late-join any other. A reset hides older digs.
 - Reliability: each packet (at most 1100 B) carries the sender's holdings and a 256-event window of selective
   acks. New events go in sends 0, 1 and 3, then after a round-trip timeout. Catch-up slows when delay rises.
@@ -364,5 +344,4 @@ Pass criteria, targets [E] to be replaced by measurements:
 - Divergence: an order-free hash of the event set. Peers holding the same ids with different hashes rebuild.
   The hash does not cover GPU sand or water, which are cosmetic and differ between devices.
 - Limits: at most 12 peers and 12000 events. Sand edits outside the 32 m simulation window are forgotten, as in
-  single player. A late joiner's fires start when it receives them, not at their real age. Two players'
-  near-simultaneous strikes on one tree apply in arrival order, so `fell.js` state can differ between them.
+  single player. Strikes apply in (time, author, sequence) order, and a late joiner replays a fire to its real age.

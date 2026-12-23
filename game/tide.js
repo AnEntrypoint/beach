@@ -248,11 +248,8 @@ fn evolveSkinGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,c
  let upstreamDepth=shore[upstream].y;
  let change=max(0.,waterCell(j-dxB)-waterCell(j+dxB));
  let loading=smoothstep(.06,.41,head.w)*smoothstep(.04,.34,change);
- let compressHead=jump*jump+9.81*change;
- let acceleration=compressHead/max(.32,depth*.48);
 
  let slopeLong=vec2f(jetTop(headIdB(c-4*x))-jetTop(headIdB(c+4*x)),jetTop(headIdB(c-4*y))-jetTop(headIdB(c+4*y)))*.75;
- let projection=max(0.,dot(slopeLong,front));
 
  let gradient=9.81*mix(grad,slopeLong,loading*.64);
  let incident=mix(v,lag.xy,smoothstep(.09,.25,lag.w));
@@ -315,7 +312,7 @@ fn feedB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls
  if spill.x>discharge{return spill;}
  return discharge*vec4f(1.,surfaceFlow,compression);}
 
-fn shareHeadB(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
+fn shareHeadB(old:vec4f,i:u32,realDt:f32)->vec4f{
  let a=swell7[0u+i];if a.x<.00001{return a;}
  let v=a.yzw/a.x;
  var give=vec3f(0.);var exchange=vec4f(0.);
@@ -625,7 +622,7 @@ fn skinReactionGW(old:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.
   let q=previousLiquidGW(vec3i(xy,k),shift);if q.x<=0.{continue;}
   impulse+=skinExchangeGW(q,i,k,dt);}
  return vec4f(impulse,0.,0.);}
-fn landB(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
+fn landB(unused:vec4f,i:u32,realDt:f32)->vec4f{
  let c=vec2i(i32(i%192u),i32(i/192u));let a=swell7[41472u+i];var landed=a;
  let level=jetTop(i);let smoothB=controls[6].y;
  for(var t=-5;t<=5;t++){
@@ -643,7 +640,7 @@ fn bmStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return crashB(vec4f(0.),i,dt);}
 fn crashB(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  let depthC=shore[i].y;
  if controls[3].w>0.||depthC<.002{return vec4f(0.);}
- let j=vec2i(i32(i%N),i32(i/N));let p=(vec2f(j)+.5)/12.-16.+gridB();let v=curGW(i).xy;
+ let j=vec2i(i32(i%N),i32(i/N));let v=curGW(i).xy;
  let tick=min(dt,.0372);let u=vec2f(j)-v*tick*12.;let c=vec2i(floor(u));let f=fract(u);
  let delta=vec2i(round((gridB()-shore[147458u].xy)*12.));
  let drift=mix(mix(breakerTapGW(c,delta),breakerTapGW(c+vec2i(1,0),delta),f.x),mix(breakerTapGW(c+vec2i(0,1),delta),breakerTapGW(c+1,delta),f.x),f.y);
@@ -1032,13 +1029,11 @@ fn columnSumGW(i:u32){
  s.y=floodedGW(j,point,s);coastView[i]=s;
  let thickness=joinedB(point);
  drawnSeaGW[i]=vec4f(s.x+s.y+thickness,curGW(i).y,s.y,0.);}
-const cvShoreGW=0u;
 const cvShelfGW=147456u;
 const cvSurfGW=172032u;
 const cvGroveGW=319488u;
 const cvShadeGW=319534u;
 const cvAnchorGW=466990u;
-const cvDetailGW=467038u;
 const cvBoilGW=467050u;
 const cvLensGW=615594u;
 const cvEyeGW=1205434u;
@@ -1081,14 +1076,14 @@ fn packCoastValue(old:vec4f,i:u32,dt:f32)->vec4f{if i<147456u{return shore[i];}i
  let sub=vec2i(i32(a%2u),i32(a/2u));let d=sub*2-1;
  let depthL=.5625*h+.1875*(nearX[sub.x]+nearZ[sub.y])+.0625*shore[idx(j+d)].y;
  if depthL>=2.5||depthL<=.002{continue;}let s=vec2f(2*j+sub)+vec2f(.21,-1.09)*24.*depthL;
- let o=vec2i(floor(s));let f=fract(s);let dx=vec2i(1,0);
+ let o=vec2i(floor(s));let f=fract(s);
  let i0=rippleSlotB(o);let rx=select(1,-767,i0%768u==767u);let ry=select(768,-589056,i0>=589056u);let base=i32(i0);
  let value=mix(mix(opGetGW(i0).zw,opGetGW(u32(base+rx)).zw,f.x),mix(opGetGW(u32(base+ry)).zw,opGetGW(u32(base+ry+rx)).zw,f.x),f.y);
  lights[a]=mix(1.,value.x,value.y*smoothstep(.002,.04,depthL)*(1.-smoothstep(1.3,2.5,depthL)));}
  return lights;}
  if i>=cvGroveGW{let g=groveB(i32(i-cvGroveGW));return vec4f(g,bed(g.xy));}
  let k=i-cvSurfGW;let pt=(vec2f(f32(k%384u),f32(k/384u))+.5)/12.-16.+gridB();let s=shore[k];
- let axis=vec2i(0,1);let j=vec2i(i32(k%384u),i32(k/384u));
+ let j=vec2i(i32(k%384u),i32(k/384u));
  let mid=lowerLevelGW(k);let tide=.25*cos(6.2831853*controls[1].x/96.)-.055;
 
  let offshore=smoothstep(6.1,9.,-pt.y)*(1.-smoothstep(10.8,14.,-pt.y));

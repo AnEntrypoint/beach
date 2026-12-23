@@ -16,20 +16,12 @@ fn fellAtGW(j:u32,xz:vec2f)->u32{if j>=146u{return 0u;}let slot=fellGW[4u+j];
  if slot.z<.5||any(abs(slot.xy-xz)>vec2f(.06)){return 0u;}return u32(slot.w);}
 fn fellRecGW(j:u32)->u32{return `+RECS+`u+`+REC+`u*(u32(fellGW[4u+j].z)-1u);}
 fn fellDirtyGW(j:u32)->bool{return (u32(fellGW[4u+j].w)&4u)!=0u;}
-fn fellCalmGW(j:u32)->bool{return (u32(fellGW[4u+j].w)&10u)!=0u;}
 fn fellTurnGW(q:vec4f,v:vec3f)->vec3f{let t=2.*cross(q.xyz,v);return v+q.w*t+cross(q.xyz,t);}
 fn fellToGW(piece:u32,p:vec3f)->vec3f{let a=fellGW[piece].xyz;let q=fellGW[piece+1u];let t=fellGW[piece+2u].xyz;
  return a+fellTurnGW(vec4f(-q.xyz,q.w),p-t-a);}
 fn fellSwingGW(piece:u32,d:vec3f)->vec3f{let q=fellGW[piece+1u];return fellTurnGW(vec4f(-q.xyz,q.w),d);}
 fn fellOutGW(piece:u32,d:vec3f)->vec3f{return fellTurnGW(fellGW[piece+1u],d);}
-fn fellBoundsGW(j:u32,lo:vec3f,hi:vec3f)->mat2x3f{
- let rec=fellRecGW(j);let count=u32(fellGW[rec].y);var low=vec3f(1e4);var high=vec3f(-1e4);
- for(var k=0u;k<count;k++){let piece=rec+24u+9u*k;let a=fellGW[piece].xyz;let t=fellGW[piece+2u].xyz;
-  for(var c=0u;c<8u;c++){let corner=select(lo,hi,vec3<bool>((c&1u)!=0u,(c&2u)!=0u,(c&4u)!=0u));
-   let p=a+fellOutGW(piece,corner-a)+t;low=min(low,p);high=max(high,p);}}
- return mat2x3f(low,high);}
 var<private> fellBendGW:vec4f;var<private> fellCrownGW:vec4f;
-var<private> fellSkipOnGW:bool;
 fn fellBrokenCountGW()->u32{return u32(fellGW[`+BROKEN+`u].x);}
 fn fellUpGW(piece:u32)->vec3f{return fellSwingGW(piece,vec3f(0.,1.,0.));}
 fn fellReachGW(d:f32)->f32{return clamp(d/max(.001,fellCrownGW.w),0.,1.);}
@@ -47,7 +39,7 @@ fn brokenRayGW(e:vec3f,r:vec3f,isLight:bool)->PalmTrace{
  let safe=1./select(vec3f(.000001),r,abs(r)>vec3f(.000001));
  {let a=(vec3f(fellGW[head].yzw)-e)*safe;let b=(fellGW[head+1u].xyz-e)*safe;let lo=min(a,b);let hi=max(a,b);
   if max(max(lo.x,lo.y),max(lo.z,.02))>min(hi.x,min(hi.y,hi.z)){return hit;}}
- var winner=0u;var selected=0u;var weights=vec3f(0.);var orient=1.;var winPiece=0u;var winSlot=0u;var capped=false;
+ var winner=0u;var selected=0u;var weights=vec3f(0.);var orient=1.;var winPiece=0u;var capped=false;
  for(var k=0u;k<count;k++){
   let at_=head+2u+4u*k;let low_=fellGW[at_];let high_=fellGW[at_+1u];
   {let a=(low_.xyz-e)*safe;let b=(high_.xyz-e)*safe;let lo=min(a,b);let hi=max(a,b);

@@ -169,13 +169,6 @@ fn plantSkinGW(i:u32)->mat2x4f{
   vec4f(unpack2x16unorm(b.x).x*48.,f32(b.x>>16u),f32(b.y&65535u),f32(b.y>>16u)));}
 var<storage,read> rootStock:array<vec4f>;
 
-fn groveVariant(j:u32,seed:f32)->u32{
- if j>=134u{return 15u+j-134u;}
- var variant=j%5u;
- if j>=12u{variant+=5u;}
- if j>=46u{variant=10u+select(array<u32,3>(0u,1u,3u)[j%3u],select(2u,4u,seed>.5),j%4u==0u);}
- if j>=94u{variant=select(9u,5u+j%2u,j%3u==0u);}
- return variant;}
 var<storage,read> treeBoxGW:array<vec4f>;
 var<storage,read> plantPlacedGW:array<vec4f>;
 

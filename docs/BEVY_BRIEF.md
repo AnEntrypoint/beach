@@ -8,8 +8,8 @@ Make bevy's planet environment as beautiful, interactive and performant as can b
 ## Read first, in this order
 1. `docs/NETWORK.md`: the measured target connection. Do not remeasure.
 2. `docs/PORTING.md`: bevy's constraints, the state classes, the network design, per-feature porting, order of work, test plan.
-3. `docs/BACKLOG.md`: what the beach itself still lacks. Much is being built now.
-4. `docs/BREAKAGE.md`: material-driven breakage and fire (being written).
+3. `docs/BACKLOG.md`: what the beach itself still lacks.
+4. `docs/BREAKAGE.md`: material-driven breakage and fire.
 5. `AGENTS.md`: invariants and decisions with their reasons.
 
 ## Owner decisions
@@ -21,6 +21,11 @@ Make bevy's planet environment as beautiful, interactive and performant as can b
 - Reject anything naive-looking. Rejected so far: particle sand grains, first tree chopping and fire, cloth and jelly placed as test props.
 - Do not reduce buffer precision for water or foam: the owner saw foam advance turn gridlike.
 - Destruction must be general across materials and tree species, not a tree effect.
+
+## Water (settled design)
+
+- There is no separate rip curl geometry. Near-vertical water is reinterpreted as a curl, scaled continuously by height and verticality.
+- Surface textures (ripples, foam) follow the simulated water motion.
 
 ## What must be done in bevy, in order
 1. Network first, in bevy's own code and on wireweave as it is: fix the game-level defects in PORTING.md 1.3 (orders accepted from any peer, lost order frame read as empty tick, no late join or rejoin), and send time-sensitive game traffic with the unreliable send wireweave already provides, repeating events in the game layer.
@@ -44,6 +49,7 @@ Make bevy's planet environment as beautiful, interactive and performant as can b
 - Measure visuals in a real browser; headless harnesses missed both of the above.
 
 ## State of the work
-Not yet ideal: the beach itself still reads tree poses, eye height and the dig cursor back from the GPU (PORTING.md 9.1), so do not port those parts as written. Multiplayer (`?room=`) passes simulated tests only and has not run in a browser. Check `git log` and `docs/BACKLOG.md` for current status.
 
-Coordinate with any session already working in `../bevy`: it had uncommitted changes on 2026-12-22.
+Gameplay in the beach reads nothing back from the GPU: plant placement, dug sand and the dig cursor have CPU forms, and `game/world.js` is the authoritative core. Multiplayer (`?room=`) passes simulated tests only and has not run in a browser. Check `git log` and `docs/BACKLOG.md` for current status.
+
+Check `git status` in `../bevy` first: other sessions work there.

@@ -5,7 +5,6 @@ import { GUESSABLE_BELOW } from '../runtime/options.js';
 import { figureData, MAX_FIGURES, FIGURE_STRIDE } from '../game/figures.js';
 import { ground } from '../game/walk.js';
 
-const DAB_SECONDS = 0.25;
 const SLOTS = 15;
 const SETTLE_FRAMES = 30;
 const SWIM = [[0.85, 0.16, 0.1], [0.04, 0.42, 0.5], [0.93, 0.6, 0.06], [0.12, 0.45, 0.17], [0.55, 0.12, 0.42], [0.1, 0.2, 0.7], [0.9, 0.86, 0.74], [0.9, 0.3, 0.42]];

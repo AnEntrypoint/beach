@@ -50,7 +50,4 @@ fn hazeGW(col:vec3f,r:vec3f,l:f32)->vec3f{return airGW(col,r,l);}
 fn sunMatchGW()->vec3f{return mix(vec3f(1.),SUN_TINT_GW,.3);}
 fn plantAirGW(col:vec3f,r:vec3f,l:f32)->vec3f{return airGW(col*sunMatchGW(),r,l);}
 fn coverTintGW(c:vec3f)->vec3f{return c*sunMatchGW();}
-fn bounceGW(lit:f32,up:f32)->vec3f{
- let tone=mix(vec3f(1.2,1.05,.86),vec3f(1.),smoothstep(.3,1.,lit)*smoothstep(.55,.99,up));
- return lit*tone*mix(vec3f(.9,.97,1.14),sunMatchGW(),smoothstep(.2,1.,lit));}
 `}}

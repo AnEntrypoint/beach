@@ -13,7 +13,7 @@ const softRailX=-3.85;const softRailZ=6.75;const softRailHalf=.6;
 const softRackN=vec2f(.878,-.479);const softRackA=vec2f(.479,.878);const softFold=17u;
 const softStumpAt=vec2f(-3.,5.62);const softStumpLow=.3;const softStumpTop=.255;const softStumpH=.22;
 const softGather=.84;const softNutR=.11;const softSit=.8;const softJellyHalf=.19;const softJellyTall=.145;
-const softSK=10824u;const softTop=9800u;const softCK=6800u;const softCX=8720u;const softST=9700u;const softThick=.036;
+const softSK=10824u;const softTop=9800u;const softCK=6800u;const softST=9700u;const softThick=.036;
 const softQuiet=40.;
 
 var<storage,read_write> softGW:array<vec4f>;
@@ -670,7 +670,7 @@ fn softKeepFixedGW(){
  for(var k=0u;k<3u;k++){softGW[softSK+35u+k]=vec4f(softClothHomeGW(softPinRowGW(k)*softCW+softFold),0.);}}
 fn softStickMakeGW(k:u32)->softStick{
  let along=vec3f(softRackA.x,0.,softRackA.y);let across=vec3f(softRackN.x,0.,softRackN.y);let up=vec3f(0.,1.,0.);
- let s=select(-1.,1.,(k&1u)!=0u);let e=k&1u;
+ 
  if k==0u{return softStick(softRailEndGW(0u),softRailEndGW(1u),.024,2u);}
  if k<3u{let w=k-1u;let end=softRailEndGW(w);let out_=select(-1.,1.,w==1u);
   return softStick(end,end+along*out_*select(.15,.23,w==1u)+up*select(.034,-.028,w==1u)+across*select(-.01,.035,w==1u),select(.022,.019,w==1u),2u);}

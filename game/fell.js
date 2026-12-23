@@ -460,5 +460,3 @@ export function tickFell(dt,{view,tool={digging:0,time:0},reset=0,chopNow=false,
  return wanted
 }
 
-export const fellHash=()=>timeline.world.hash()
-export const fellWorld=()=>timeline

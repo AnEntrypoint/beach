@@ -9,7 +9,7 @@ fn swellTiltGW(p:vec2f,t:f32,foot:f32)->vec3f{
    let side=vec2f(-way.y,way.x);
    let bend=1.9*(noiseLandGW(p/(len*1.7)+vec2f(f32(k)*7.3,1.))-.5)+.9*sin(dot(p,side)*wave*.37+f32(k)*2.1);
    let beat=6.2831853/14400.;let phase=dot(p,way)*wave-round(sqrt(9.81*wave)/beat)*beat*t+bend*2.4+f32(k)*1.7;
-   let gather=.45+1.1*noiseLandGW((p-way*t*.5*sqrt(9.81/wave))/(len*2.3)+vec2f(3.,f32(k)*5.1));
+   let gather=.45+1.1*noiseLandGW(p/(len*2.3)+vec2f(3.,f32(k)*5.1));
    let rise=sin(phase);
    tilt+=way*steep*keep*gather*cos(phase)*(1.+.55*rise);}
   lost+=(1.-keep)*steep*steep*.5;
@@ -36,7 +36,7 @@ fn farSeaGW(e:vec3f,r:vec3f,fallback:f32)->vec3f{
  let spread=.00032+wave.z*wave.z*.5+.000002*far;
  let off=normalize(sun-r)-n;
  col+=vec3f(1.,.7,.36)*min(2.4,.0009/spread*exp(-dot(off.xz,off.xz)/spread*.8))*(.35+.65*saturate(mirror*6.));
- let cap=noiseLandGW((p-vec2f(.242,.97)*controls[1].x*.25)/17.)*noiseLandGW((p-vec2f(.242,.97)*controls[1].x*.18)/3.1);
+ let cap=noiseLandGW(p/17.)*noiseLandGW(p/3.1);
  let white=smoothstep(.55,.72,cap+length(wave.xy)*.9-.08)*(1.-smoothstep(.6,2.6,foot));
  col=mix(col,vec3f(.86,.82,.8),.7*white);
  return mix(col,horizonTintGW(r),farHazeGW(far));}
