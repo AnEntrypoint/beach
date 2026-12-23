@@ -48,7 +48,7 @@ export function foamPicture(){
   const big=nearest((wu+1)%1,(wv+1)%1,11,11),mid=nearest((wu+1)%1,(wv+1)%1,29,21),small=nearest(u,v,71,31)
   const web=1-Math.min(1,(big[1]-big[0])*1.8),fine=1-Math.min(1,(mid[1]-mid[0])*1.7)
   const i=y*size+x
-  lace[i]=.17*web+.18*fine+.27*value(u,v,7,5)+.2*value(u,v,23,6)+.15*value(u,v,89,7)+.05*hash(x,y,8)
+  lace[i]=.34*web+.28*fine+.16*value(u,v,7,5)+.12*value(u,v,23,6)+.07*value(u,v,89,7)+.03*hash(x,y,8)
   const radius=.28+.3*small[2],rim=Math.max(0,1-Math.abs(small[0]-radius)*7),inside=Math.max(0,1-small[0]/radius)
   data[4*i+1]=Math.round(255*Math.min(1,.25+.75*rim+.3*inside*(small[2]>.6)))
   data[4*i+2]=Math.round(255*Math.min(1,.5*fine+.5*value(u,v,41,9)))

@@ -23,11 +23,12 @@ Porting into the bevy multiplayer game (constraints, state classes, bad-network 
 
 ## Wide renderer (`game/wide.js`)
 
-- No ray march: `meshVertexGW` fills a camera-centred polar grid of `highB` heights, `meshVertGW` rasterises it (indexed, reversed depth) into `hitMapGW` (x = ray distance, 0 = sky; yz = slope, used only outside the simulation window) and `beachGW` shades it. Every consumer of `hitMapGW` must treat x <= 0 as a miss.
+- No ray march: `meshVertexGW` fills a camera-centred polar grid of `highB` heights, `meshVertGW` rasterises it (indexed, reversed depth) into `hitMapGW` (rgba32float; x = ray distance, 0 = sky; w = 0: yz = slope, used only outside the simulation window; w > 0: curled water, y = octahedral normal, z = how far the point moved in z from its grid position, w = 255 x curl parameter rounded down plus 0.99 x amount) and `beachGW` shades it. Every consumer of `hitMapGW` must treat x <= 0 as a miss.
+- The breaking curl is that same mesh: `rollCurlGW` bends the grid points around a front onto a plunging profile in y and z, so it has no edges of its own. `rollScanGW` finds up to two fronts per 1/8 m column and `rollWidenGW` smooths them along the crest; a front that steps by more than about half a metre fades the curl out, otherwise the surface stretches into a vertical curtain. `meshGatherGW` pulls grid rows toward each front. The curl fades out near the eye, or the lip opens around a camera standing in it. Shading looks up simulation fields at the un-moved position.
 - The grid's azimuth step is snapped to the world so vertices do not swim when the camera turns. The projection must match `viewRay`; `bough.js` uses the same one.
 - Static sand tone (canopy shade, ridge, ripple patch and bend, dune) is cached in `groundMapGW`, 512x512 at 8 texels a metre, toroidal and tagged with its world cell; only newly exposed cells are computed.
 - Ripple slopes and foam lace are tiles generated in `game/paint.js` (a texture spec with `paint` and `extent` in `gpu.js`). The foam lace channel is rank-equalised so a threshold of 1 - fill covers a fraction fill of the area.
-- Foam is carried by a two-phase flow map over `curGW`, never by interpolating material drift offsets: those differ between neighbouring cells and marble the pattern.
+- Foam is one material: `foamMaterialGW` samples the lace tile at `position - drift`, with the drift labels the simulation transports (`coastView[cvSurfGW].yz`), blended at the field level over the four neighbouring cells and thresholded once. Do not interpolate the drifts themselves (it marbles the pattern), cross-fade two phases, or add a time-scrolled foam layer: each reads as sheets sliding over one another. Mass only changes the threshold, so foam erodes into lace.
 - Water uses no dither or temporal history.
 
 ## Simulation invariants

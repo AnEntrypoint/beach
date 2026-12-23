@@ -49,7 +49,7 @@ function mipmapper(device) {
   };
 }
 
-const SAMPLED = { r32uint: { type: 'texture_2d<u32>', sampleType: 'uint' }, depth32float: { type: 'texture_depth_2d', sampleType: 'depth' } };
+const SAMPLED = { r32uint: { type: 'texture_2d<u32>', sampleType: 'uint' }, rgba32float: { type: 'texture_2d<f32>', sampleType: 'unfilterable-float' }, depth32float: { type: 'texture_depth_2d', sampleType: 'depth' } };
 const FLOATS = { type: 'texture_2d<f32>', sampleType: 'float' };
 
 const STRIKE_FLAGS = ['fire', 'felled'];

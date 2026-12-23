@@ -1,31 +1,27 @@
 import {ripplePicture,foamPicture} from './paint.js'
 
-const COLUMNS=384,ROWS=384,MAP=512,ROLL_COLUMNS=256,ROLL_STEPS=24,ROLL_BASE=(COLUMNS+1)*(ROWS+1)
-const GRID_INDICES=COLUMNS*ROWS*6,ROLL_INDICES=2*ROLL_COLUMNS*ROLL_STEPS*6
+const COLUMNS=384,ROWS=448,MAP=512,FRONT_SLOTS=2048
+const GRID_INDICES=COLUMNS*ROWS*6
 
 function meshIndices(){
- const out=new Uint32Array(GRID_INDICES+ROLL_INDICES),stride=COLUMNS+1
+ const out=new Uint32Array(GRID_INDICES),stride=COLUMNS+1
  let n=0
  for(let row=0;row<ROWS;row++)for(let column=0;column<COLUMNS;column++){
   const a=row*stride+column,b=a+stride
   out.set([a,b,a+1,a+1,b,b+1],n);n+=6
  }
- for(let strip=0;strip<2*ROLL_COLUMNS;strip++)for(let step=0;step<ROLL_STEPS;step++){
-  const a=ROLL_BASE+strip*2*(ROLL_STEPS+1)+step,b=a+ROLL_STEPS+1
-  out.set([a,a+1,b,b,a+1,b+1],n);n+=6
- }
  return out
 }
 
 export const buffers={
- meshGW:()=>(COLUMNS+1)*(ROWS+1)*16,
+ meshGW:()=>(COLUMNS+1)*(ROWS+1)*32,
  meshIndexGW:meshIndices(),
- meshArgsGW:new Uint32Array([GRID_INDICES+ROLL_INDICES,1,0,0,0]),
- groundMapGW:()=>(MAP*MAP+6*ROLL_COLUMNS)*16
+ meshArgsGW:new Uint32Array([GRID_INDICES,1,0,0,0]),
+ groundMapGW:()=>(MAP*MAP+FRONT_SLOTS)*16
 }
 
 export const textures={
- hitMapGW:{size:1,format:'rgba16float'},
+ hitMapGW:{size:1,format:'rgba32float'},
  meshDepthGW:{size:1,format:'depth32float'},
  rippleTileGW:{paint:ripplePicture,extent:[256,256],format:'rgba8unorm'},
  foamTileGW:{paint:foamPicture,extent:[512,512],format:'rgba8unorm'}
@@ -91,8 +87,30 @@ fn rollRawGW(parity:u32,k:i32,rank:u32)->vec4f{
  let e=groundMapGW[ROLL_GW+parity*512u+rollSlotGW(k,rank)];
  if e.w!=bitcast<u32>(k){return vec4f(0.);}
  return vec4f(bitcast<f32>(e.x),unpack2x16float(e.y),bitcast<f32>(e.z));}
-fn rollAtGW(k:i32,rank:u32)->vec4f{
+fn rollHeldGW(k:i32,rank:u32)->vec4f{
  let e=groundMapGW[ROLL_GW+1024u+rollSlotGW(k,rank)];
+ if e.w!=bitcast<u32>(k){return vec4f(0.);}
+ return vec4f(bitcast<f32>(e.x),unpack2x16float(e.y),bitcast<f32>(e.z));}
+fn rollWidenGW(i:u32){
+ let rank=i/256u;let first=i32(floor(controls[2].x*8.))-128;
+ let k=first+((i32(i%256u)-first)%256+256)%256;
+ let own=rollHeldGW(k,rank);
+ var ref_=own.x;
+ if own.w<=0.{for(var d=1;d<=8;d++){let a=rollHeldGW(k-d,rank);let b=rollHeldGW(k+d,rank);if a.w>0.{ref_=a.x;break;}if b.w>0.{ref_=b.x;break;}}}
+ var sum=vec3f(0.);var square=0.;var weight=0.;var total=0.;
+ for(var d=-9;d<=9;d++){
+  let share=10.-abs(f32(d));total+=share;
+  var near=vec4f(0.);var gap=2.;
+  for(var q=0u;q<2u;q++){let e=rollHeldGW(k+d,q);let off=abs(e.x-ref_);if e.w>0.&&off<gap{near=e;gap=off;}}
+  if near.w<=0.{continue;}
+  let part=share*near.w;sum+=part*near.xyz;square+=part*near.x*near.x;weight+=part;}
+ var next=vec4f(0.);
+ if weight>0.{
+  let mean=sum/weight;let spread=sqrt(max(0.,square/weight-mean.x*mean.x));
+  next=vec4f(mean,smoothstep(.1,.85,weight/total)*(1.-smoothstep(.22,.7,spread)));}
+ groundMapGW[ROLL_GW+1536u+rollSlotGW(k,rank)]=vec4u(bitcast<u32>(next.x),pack2x16float(next.yz),bitcast<u32>(next.w),bitcast<u32>(k));}
+fn rollAtGW(k:i32,rank:u32)->vec4f{
+ let e=groundMapGW[ROLL_GW+1536u+rollSlotGW(k,rank)];
  if e.w!=bitcast<u32>(k){return vec4f(0.);}
  return vec4f(bitcast<f32>(e.x),unpack2x16float(e.y),bitcast<f32>(e.z));}
 fn rollMatchGW(k:i32,z:f32)->vec4f{
@@ -100,132 +118,131 @@ fn rollMatchGW(k:i32,z:f32)->vec4f{
  let da=select(9.,abs(a.x-z),a.w>0.);let db=select(9.,abs(b.x-z),b.w>0.);
  if min(da,db)>.9{return vec4f(0.);}
  return select(a,b,db<da);}
-fn rollOpenGW(front:vec4f)->f32{return smoothstep(.45,.95,front.y-front.z);}
+fn rollOpenGW(front:vec4f)->f32{return smoothstep(.34,.8,front.y-front.z);}
 fn rollCurveGW(a:vec2f,b:vec2f,c:vec2f,d:vec2f,u:f32)->vec2f{
  return .5*(2.*b+(c-a)*u+(2.*a-5.*b+4.*c-d)*u*u+(3.*b-a-3.*c+d)*u*u*u);}
-fn rollLumpGW(x:f32,s:f32,t:f32)->f32{return foamNoise(vec2f(x*2.7,s*6.-t*4.4))+.55*foamNoise(vec2f(x*6.1+17.,s*13.-t*9.))-.775;}
-fn rollMouthGW(x:f32,t:f32)->f32{return .3+.7*smoothstep(.28,.6,foamNoise(vec2f(x*.42-t*.9,x*.11+t*.23)));}
-fn rollPointGW(x:f32,s:f32,front:vec4f,t:f32)->vec3f{
- let tall=front.y-front.z;let open_=rollOpenGW(front);
- let tip=foamNoise(vec2f(x*1.9+1.3*foamNoise(vec2f(x*.7,t*.9)),t*1.7));
- var knot=array<vec2f,6>(
-  vec2f(-.95,.78),vec2f(-.52,1.1),mix(vec2f(-.02,1.12),vec2f(.22,1.3),open_),
-  mix(vec2f(.36,.92),vec2f(.95,1.2),open_),mix(vec2f(.62,.5),vec2f(1.42,.86),open_),mix(vec2f(.82,-.06),vec2f(1.46,-.06+.16*tip+.62*rollMouthGW(x,t)),open_));
- let along=clamp(s,0.,1.)*5.;let n=min(4,i32(along));let u=along-f32(n);
- let here=rollCurveGW(knot[max(0,n-1)],knot[n],knot[n+1],knot[min(5,n+2)],u);
- let ahead=rollCurveGW(knot[max(0,n-1)],knot[n],knot[n+1],knot[min(5,n+2)],u+.05);
- let tangent=normalize(ahead-here);
- let throw_=.72+.56*foamNoise(vec2f(x*.85+3.,t*.8+x*.23));
- let swell_=rollLumpGW(x,s,t)*(.34-.14*open_)*smoothstep(.04,.3,s)*(1.-.6*smoothstep(.86,1.,s));
- var spot=here+vec2f(-tangent.y,tangent.x)*swell_;
- spot.x*=mix(1.,throw_,smoothstep(.25,.7,s));
- let grow=smoothstep(0.,.45,front.w);
- let size=min(tall,1.5);
- return vec3f(x,front.z+spot.y*tall*mix(.55,1.,grow)-(1.-grow)*.3*tall,front.x+spot.x*size*mix(.4,1.,grow));}
-
-fn rollShadeGW(q:vec3f,r:vec3f,s:f32,rank:u32,t:f32,footprint:f32)->vec3f{
- let site=q.x*8.-.5;let k=i32(floor(site));
- var a=rollAtGW(k,rank);var b=rollMatchGW(k+1,a.x);
- if a.w<=0.{a=rollAtGW(k+1,rank);b=a;}
- if b.w<=0.{b=a;}
- let front=mix(a,b,fract(site));
- if front.w<=0.{return vec3f(.62,.72,.74);}
- let here=rollPointGW(q.x,s,front,t);
- let down=rollPointGW(q.x,min(1.,s+.025),front,t)-rollPointGW(q.x,max(0.,s-.025),front,t);
- let across=rollPointGW(q.x+.05,s,front,t)-here+vec3f(0.,(b.y-a.y)*.4*(1.-s),(b.x-a.x)*.4);
- var n=normalize(cross(down,across));
- let toward=dot(n,-r);if toward<0.{n=-n;}
- let inside=toward< -.22&&s>.38;
- let open_=rollOpenGW(front);let tall=front.y-front.z;
- let ripple=rippleTapGW(vec2f(q.x*.9,s*(1.+.5*tall)*.55-t*.8),footprint*230.)+rippleTapGW(vec2f(q.x*2.6+.3,s*(1.+.5*tall)*1.4-t*1.7),footprint*660.);
- n=normalize(n+vec3f(ripple.x,ripple.y*.6,ripple.y*.6)*.55);
- let sun=normalize(vec3f(.27,.46,-.93));let light=max(0.,dot(n,sun));
- let run=s*(1.+.5*tall);
- let coarse=foamTapGW(vec2f(q.x*.52,run*.34-t*.62),footprint*190.);
- let fine=foamTapGW(vec2f(q.x*1.21+.37,run*.9-t*1.55),footprint*420.);
- let cords=foamNoise(vec2f(q.x*11.+1.4*foamNoise(vec2f(q.x*2.6,run*2.-t*3.)),run*2.4-t*4.6));
- let field=.55*coarse.x+.33*fine.x+.12*cords;
- let fill=saturate(mix(.12,.82,smoothstep(.2,.8,s))+.3*(1.-open_)+.22*smoothstep(.86,1.,s)-.22*rollMouthGW(q.x,t)*open_*(1.-smoothstep(.82,.98,s)));
- let cover=smoothstep(1.-fill-.14,1.-fill+.14,field);
- let thin=smoothstep(.12,.55,s)*open_;
- var water=mix(vec3f(.008,.135,.16),vec3f(.05,.36,.31),thin*(.45+.55*smoothstep(-.2,.9,-r.z)));
- water*=.66+.68*cords;
- let flecks=foamTapGW(vec2f(q.x*3.1,run*1.9-t*3.1),footprint*1500.);
- water=mix(water,vec3f(.62,.76,.76),smoothstep(.74,.93,flecks.x)*.55*smoothstep(.1,.4,s));
- let fres=.021+.88*pow(1.-max(0.,dot(n,-r)),5.);
- water=mix(water,skyB(reflect(r,n)),fres*.8)+vec3f(1.,.65,.23)*1.6*pow(max(0.,dot(reflect(r,n),normalize(vec3f(.187,.068,-1.)))),90.);
- let body=saturate(.12+light*.34+.34*smoothstep(1.-fill,1.,field)+fine.z*.26+.16*n.y);
- var milk=mix(vec3f(.17,.34,.39),vec3f(.975,.94,.885),body)*vec3f(1.27,1.23,1.21)*(.62+.42*fine.y);
- let fold=.5+.62*rollLumpGW(q.x,s,t);
- milk*=mix(vec3f(.66,.76,.82),vec3f(1.06,1.04,1.02),saturate(fold*1.5-.2));
- let band=foamNoise(vec2f(q.x*1.35+foamNoise(vec2f(q.x*3.1,run)),run*3.4-t*4.4));
- milk*=mix(vec3f(.74,.83,.87),vec3f(1.05),smoothstep(.22,.62,band));
- var col=mix(water,milk,cover*.94);
- if inside{col=mix(vec3f(.003,.075,.085),vec3f(.025,.33,.29),smoothstep(.3,.95,s))*(.7+.6*cords)+milk*cover*.06*smoothstep(.6,1.,s);}
- col*=mix(.78,1.,smoothstep(0.,.22,s));
- return col;}
-
-struct RollWashGW{shade:f32,wash:f32,face:f32}
-fn rollWashAtGW(q:vec3f)->RollWashGW{
- var out=RollWashGW(0.,0.,0.);
- let site=q.x*8.-.5;let k=i32(floor(site));
- for(var rank=0u;rank<2u;rank++){
-  let a=rollAtGW(k,rank);if a.w<=0.{continue;}
-  var b=rollMatchGW(k+1,a.x);if b.w<=0.{b=a;}
-  let front=mix(a,b,fract(site));
-  let tall=max(.2,front.y-front.z);let rel=(q.z-front.x)/min(tall,1.5);
-  let under=smoothstep(-.5,-.1,rel)*(1.-smoothstep(.6,1.25,rel))*(1.-smoothstep(.6,1.,(q.y-front.z)/tall));
-  out.shade=max(out.shade,under*front.w*(.45+.55*rollOpenGW(front)));
-  out.wash=max(out.wash,smoothstep(.55,1.05,rel)*(1.-smoothstep(1.2,3.1,rel))*front.w);
-  out.face=max(out.face,smoothstep(-.7,-.2,rel)*(1.-smoothstep(.5,.9,rel))*front.w);}
- return out;}
+fn rollLumpGW(x:f32,s:f32,t:f32)->f32{return foamNoise(vec2f(x*2.3,s*9.-t*3.4))+.5*foamNoise(vec2f(x*5.9+17.,s*21.-t*7.))-.75;}
+fn rollNearGW(k:i32,z:f32)->vec4f{
+ let a=rollAtGW(k,0u);let b=rollAtGW(k,1u);
+ let da=select(99.,abs(a.x-z),a.w>0.);let db=select(99.,abs(b.x-z),b.w>0.);
+ if min(da,db)>3.{return vec4f(0.);}
+ return select(a,b,db<da);}
+fn rollFrontGW(p:vec2f)->vec4f{
+ let site=p.x*8.-.5;let k=i32(floor(site));
+ var a=rollNearGW(k,p.y);var b=rollNearGW(k+1,p.y);
+ if a.w<=0.{a=vec4f(b.xyz,0.);}
+ if b.w<=0.{b=vec4f(a.xyz,0.);}
+ return mix(a,b,fract(site));}
+struct CurlGW{at:vec3f,u:f32,amount:f32}
+fn rollCurlGW(p:vec3f,front:vec4f,fade:f32,t:f32)->CurlGW{
+ var out=CurlGW(p,0.,0.);
+ let tall=front.y-front.z;
+ if front.w<=0.||tall<.25{return out;}
+ let size=clamp(tall,.45,1.3);
+ let u=(p.z-front.x+1.05*size)/(2.1*size);
+ if u<=0.||u>=1.{return out;}
+ let x=p.x;
+ let mouth=smoothstep(.25,.75,foamNoise(vec2f(x*.45-t*.7,x*.13+t*.31)));
+ let throw_=.82+.36*foamNoise(vec2f(x*.8+3.,t*.9+x*.23));
+ let tip=foamNoise(vec2f(x*2.6+foamNoise(vec2f(x*.9,t*1.3)),t*2.1))-.5;
+ var knot=array<vec2f,15>(
+  vec2f(-1.05,.84),vec2f(-.66,1.),vec2f(-.24,1.13),vec2f(.24,1.2),vec2f(.74,1.12),
+  vec2f(1.13,.86),vec2f(1.33,.5),vec2f(1.12,.46),vec2f(.95,.66),vec2f(.66,.8),
+  vec2f(.3,.77),vec2f(.12,.56),vec2f(.2,.3),vec2f(.52,.08),vec2f(1.05,0.));
+ knot[5]=vec2f(knot[5].x*throw_,knot[5].y+.06*mouth);
+ knot[6]=vec2f(knot[6].x*throw_+.1*tip,knot[6].y-.12+.3*mouth+.22*tip);
+ knot[7]=vec2f(knot[7].x*throw_,knot[7].y-.1+.3*mouth+.14*tip);
+ let along=u*14.;let n=min(13,i32(along));let f=along-f32(n);
+ let a=knot[max(0,n-1)];let b=knot[n];let c=knot[n+1];let d=knot[min(14,n+2)];
+ let here=rollCurveGW(a,b,c,d,f);
+ let tangent=normalize(rollCurveGW(a,b,c,d,f+.03)-rollCurveGW(a,b,c,d,f-.03));
+ let env=smoothstep(0.,.3,u)*(1.-smoothstep(.8,1.,u));
+ let amount=front.w*fade*rollOpenGW(front)*env*(.8+.2*mouth);
+ let lump=(rollLumpGW(x,u,t)*.11*(1.-.7*smoothstep(.4,.55,u))+.02)*smoothstep(.12,.34,u)*(1.-smoothstep(.62,.95,u));
+ let spot=here+vec2f(-tangent.y,tangent.x)*lump;
+ out.at=vec3f(p.x,mix(p.y,front.z+spot.y*tall,amount),mix(p.z,front.x+spot.x*size,amount));
+ out.u=u;out.amount=amount;return out;}
 
 fn meshSpanGW()->f32{
  let a=controls[9];let reach=vec2f(.52*controls[0].w,.52);
  if abs(a.z)>.001&&a.w<=abs(a.z)*reach.y{return 3.14159265;}
  let ahead=a.w-reach.y*abs(a.z);
  return min(3.14159265,ceil((atan2(reach.x,ahead)+.05)/.05)*.05);}
+fn rollColumnGW(x:f32,rank:u32)->vec4f{
+ let site=x*8.-.5;let k=i32(floor(site));
+ var a=rollAtGW(k,rank);var b=rollMatchGW(k+1,a.x);
+ if a.w<=0.{a=rollAtGW(k+1,rank);b=a;b.w=0.;}
+ if b.w<=0.{b=vec4f(a.xyz,0.);}
+ return mix(a,b,fract(site));}
+fn meshGatherGW(reach:f32,way:vec2f,eye:vec3f)->f32{
+ var out=reach;let level=smoothstep(.15,.6,abs(way.y));
+ if level<=0.{return out;}
+ for(var rank=0u;rank<2u;rank++){
+  var at=out;var front=vec4f(0.);
+  for(var n=0;n<2;n++){front=rollColumnGW(eye.x+way.x*at,rank);if front.w<=0.{break;}at=clamp((front.x-eye.z)/way.y,0.,60.);}
+  if front.w<=0.{continue;}
+  let gap=out-at;let wide=1.4/max(.25,abs(way.y));
+  out-=.8*level*front.w*gap*exp(-gap*gap/(wide*wide));}
+ return out;}
 fn meshVertexGW(i:u32){
- if i<512u{rollScanGW(i);}
  let column=i%385u;let row=i/385u;
  let eye=eyeB();let span=meshSpanGW();let stride=2.*span/384.;
  let turn=atan2(controls[9].x,controls[9].y);
  let angle=(round(turn/stride)+f32(column)-192.)*stride;
- let reach=1.5*(exp(f32(row)*.0174109)-1.)+.02;
  let way=vec2f(sin(angle),-cos(angle));
+ let even=1.5*(exp(f32(row)*.0149236)-1.)+.02;
+ let reach=meshGatherGW(even,way,eye);
  let p=eye.xz+way*reach;
  let height=highB(p);
  var slope=vec2f(0.);
  if coastBlendB(p)>0.{
   let step_=.08+.012*reach;
   slope=(vec2f(highB(p+vec2f(step_,0.)),highB(p+vec2f(0.,step_)))-height)/step_;}
- meshGW[i]=vec4f(p.x,height,p.y,bitcast<f32>(pack2x16snorm(clamp(slope*.25,vec2f(-1.),vec2f(1.)))));}
+ var spot=vec3f(p.x,height,p.y);var normal=vec3f(-slope.x,1.,-slope.y);var u=0.;var amount=0.;
+ let fade=(1.-smoothstep(30.,44.,reach))*smoothstep(1.6,4.,reach);
+ if fade>0.&&coastBlendB(p)<1.{
+  let front=rollFrontGW(p);
+  let t=controls[1].x;
+  let curl=rollCurlGW(spot,front,fade,t);
+  if curl.amount>0.{
+   let base=surfaceSlopeGW(p);let e=.04;
+   let ahead=rollCurlGW(spot+vec3f(0.,base.y*e,e),front,fade,t).at;
+   let behind=rollCurlGW(spot-vec3f(0.,base.y*e,e),front,fade,t).at;
+   let side=rollCurlGW(spot+vec3f(e,base.x*e,0.),rollFrontGW(p+vec2f(e,0.)),fade,t).at;
+   normal=cross((ahead-behind)*.5,side-curl.at);
+   spot=curl.at;u=curl.u;amount=curl.amount;}}
+ meshGW[2u*i]=vec4f(spot,bitcast<f32>(pack2x16snorm(clamp(slope*.25,vec2f(-1.),vec2f(1.)))));
+ var packed=0u;if amount>0.{packed=packCurlGW(spot.z-p.y,u,amount);}
+ meshGW[2u*i+1u]=vec4f(normalize(normal),bitcast<f32>(packed));}
+fn packCurlGW(dz:f32,u:f32,amount:f32)->u32{
+ let d=u32(round(saturate(dz/8.+.5)*65535.));
+ return (d&65535u)|(u32(round(saturate(u)*255.))<<16u)|(u32(round(saturate(amount)*255.))<<24u);}
 
-struct MeshSpotGW{@builtin(position) at:vec4f,@location(0) rel:vec3f,@location(1) slope:vec2f,@location(2) @interpolate(flat) kind:f32,@location(3) tear:vec3f}
+struct MeshSpotGW{@builtin(position) at:vec4f,@location(0) rel:vec3f,@location(1) slope:vec2f,@location(2) normal:vec3f,@location(3) curl:vec3f}
 @vertex fn meshVertGW(@builtin(vertex_index) n:u32)->MeshSpotGW{
- if n>=148225u{return rollVertGW(n-148225u);}
- let v=meshGW[n];
- return meshSpotGW(v.xyz,unpack2x16snorm(bitcast<u32>(v.w))*4.,1.);}
-fn rollVertGW(n:u32)->MeshSpotGW{
- let step_=n%25u;let side=(n/25u)%2u;let strip=n/50u;let rank=strip/256u;
- let k=i32(floor(controls[2].x*8.))-128+i32(strip%256u);
- let a=rollAtGW(k,rank);let b=rollMatchGW(k+1,a.x);
- if a.w<=0.||b.w<=0.{return MeshSpotGW(vec4f(0.,0.,0.,1.),vec3f(0.),vec2f(0.),0.,vec3f(0.));}
- let s=f32(step_)/24.;
- let p=rollPointGW((f32(k)+.5+f32(side))/8.,s,select(a,b,side==1u),controls[1].x);
- return meshSpotGW(p,vec2f(s,f32(rank)),2.);}
-fn meshSpotGW(p:vec3f,extra:vec2f,kind:f32)->MeshSpotGW{
+ let v=meshGW[2u*n];let extra=meshGW[2u*n+1u];
+ let packed=bitcast<u32>(extra.w);
+ var curl=vec3f(0.);if packed!=0u{curl=vec3f((f32(packed&65535u)/65535.-.5)*8.,f32((packed>>16u)&255u)/255.,f32(packed>>24u)/255.);}
  let eye=eyeB();let axes=controls[9];
- var at=p-eye;
+ var at=v.xyz-eye;
  at.y-=alongGW(vec3f(0.),vec3f(1.,0.,0.),length(at.xz)).y;
  let ahead=vec3f(axes.x*axes.w,-axes.z,-axes.y*axes.w);let right=vec3f(axes.y,0.,axes.x);let up=vec3f(axes.x*axes.z,axes.w,-axes.y*axes.z);
  let lens=vec2f(controls[0].w,1.)*.52;
- let tear=vec3f(p.x*8.,extra.x*11.-controls[1].x*7.,extra.x);
- return MeshSpotGW(vec4f(vec2f(dot(at,right),dot(at,up))/lens,.02,dot(at,ahead)),at,extra,kind,tear);}
+ return MeshSpotGW(vec4f(vec2f(dot(at,right),dot(at,up))/lens,.02,dot(at,ahead)),at,unpack2x16snorm(bitcast<u32>(v.w))*4.,extra.xyz,curl);}
+fn packNormalGW(n:vec3f)->f32{
+ let v=n/max(.00001,abs(n.x)+abs(n.y)+abs(n.z));var e=v.xz;
+ if v.y<0.{e=(1.-abs(v.zx))*select(vec2f(-1.),vec2f(1.),v.xz>=vec2f(0.));}
+ let c=vec2u(round(saturate(e*.5+.5)*4095.));
+ return f32(c.x*4096u+c.y);}
+fn unpackNormalGW(f:f32)->vec3f{
+ let c=u32(f);let e=vec2f(f32(c>>12u),f32(c&4095u))/4095.*2.-1.;
+ var v=vec3f(e.x,1.-abs(e.x)-abs(e.y),e.y);
+ if v.y<0.{let k=(1.-abs(v.zx))*select(vec2f(-1.),vec2f(1.),v.xz>=vec2f(0.));v=vec3f(k.x,v.y,k.y);}
+ return normalize(v);}
 @fragment fn meshFragGW(spot:MeshSpotGW)->@location(0) vec4f{
- if spot.kind>1.5&&spot.tear.z>.9{
-  if foamNoise(spot.tear.xy+vec2f(2.*foamNoise(spot.tear.xy*.4),0.))<(spot.tear.z-.9)*4.{discard;}}
- return vec4f(length(spot.rel),spot.slope,spot.kind);}
+ let l=length(spot.rel);
+ if spot.curl.z>.004{return vec4f(l,packNormalGW(normalize(spot.normal)),spot.curl.x,floor(spot.curl.y*255.)+.99*saturate(spot.curl.z));}
+ return vec4f(l,spot.slope,0.);}
 
 fn groundOriginGW()->vec2i{return vec2i(round(controls[2].xy/4.))*32-vec2i(256);}
 fn groundTagGW(cell:vec2i)->u32{return pack2x16snorm(vec2f(cell)/32767.)^0x5a5a0000u;}
@@ -275,18 +292,32 @@ fn windRippleGW(p:vec2f,t:f32,foot:f32,depth:f32)->vec2f{
  let chop=rippleTapGW(turned*.31+t*vec2f(-.035,.132),foot*79.)+rippleTapGW(p.yx*.097+t*vec2f(.011,.031),foot*25.);
  return fine*.23*smoothstep(.003,.08,depth)+chop*.27*smoothstep(.12,.6,depth);}
 
-fn flowAtGW(p:vec2f)->vec2f{
- let g=(p-gridB()+16.)*12.-.5;let i=vec2i(floor(g));let w=fract(g);let a=vec2i(1,0);
- if any(i<vec2i(0))||any(i>=vec2i(383)){return vec2f(0.);}
- let flow=mix(mix(curGW(idx(i)).xy,curGW(idx(i+a)).xy,w.x),mix(curGW(idx(i+a.yx)).xy,curGW(idx(i+1)).xy,w.x),w.y);
- return flow/max(1.,length(flow)*1.4);}
 fn foamTapGW(p:vec2f,footprint:f32)->vec3f{
  return textureSampleLevel(foamTileGW,repeatSampler,p,max(0.,log2(footprint))).xyz;}
-fn foamFieldGW(p:vec2f,flow:vec2f,t:f32,footprint:f32)->vec3f{
- let phase=fract(t*.45);let other=fract(phase+.5);
- let first=foamTapGW((p-flow*(phase-.5)*2.2)*.37,footprint*190.);
- let second=foamTapGW((p-flow*(other-.5)*2.2)*.37+vec2f(.37,.61),footprint*190.);
- return mix(first,second,abs(phase*2.-1.));}
+struct FoamGW{field:f32,lit:f32,bubble:f32}
+fn foamLayGW(m:vec2f,footprint:f32)->FoamGW{
+ let broad=foamTapGW(m*.37,footprint*190.);
+ let turned=mat2x2f(.8,.6,-.6,.8)*m;
+ let small=foamTapGW(turned*1.63,footprint*834.);
+ let lit=foamTapGW((m+vec2f(.012,-.04))*.37,footprint*190.);
+ let fine=foamTapGW(mat2x2f(.6,-.8,.8,.6)*m*4.3,footprint*2200.);
+ return FoamGW(mix(broad.x,small.x,.36)+(fine.x-.5)*.14,lit.x-broad.x,mix(small.y,fine.y,.5));}
+fn foamMaterialGW(p:vec2f,shift:vec2f,footprint:f32)->FoamGW{
+ let u=(p-gridB()+16.)*12.-.5;let c=vec2i(floor(u));let f=smoothstep(vec2f(0.),vec2f(1.),fract(u));
+ var drift:array<vec2f,4>;var share:array<f32,4>;var count=0;
+ if all(c>=vec2i(0))&&all(c<vec2i(383)){
+  for(var k=0;k<4;k++){
+   let o=vec2i(k&1,k>>1);let a=coastView[cvSurfGW+idx(c+o)];if a.w<=.5{continue;}
+   let side=select(1.-f,f,o==vec2i(1));let w=side.x*side.y;if w<=.0001{continue;}
+   var same=-1;
+   for(var s=0;s<count;s++){let e=a.yz-drift[s];if dot(e,e)<.000004{same=s;}}
+   if same>=0{drift[same]=mix(drift[same],a.yz,w/(share[same]+w));share[same]+=w;}else{drift[count]=a.yz;share[count]=w;count++;}}}
+ if count==0{return foamLayGW(p+shift,footprint);}
+ var total=0.;var power=0.;var sum=FoamGW(0.,0.,0.);
+ for(var s=0;s<count;s++){total+=share[s];power+=share[s]*share[s];
+  let one=foamLayGW(p-drift[s]+shift,footprint);
+  sum.field+=share[s]*(one.field-.5);sum.lit+=share[s]*one.lit;sum.bubble+=share[s]*one.bubble;}
+ return FoamGW(.5+sum.field*inverseSqrt(power),sum.lit/total,sum.bubble/total);}
 
 fn waterBodyGW(q:vec3f,r:vec3f,n:vec3f,depth:f32,l:f32,foam:f32,roller:f32,eye:vec3f,floorY:f32)->vec3f{
  let ray=refract(r,n,.751);let down=max(.29,-ray.y);var len=min(4.,depth/down);
@@ -336,16 +367,23 @@ fn beachSceneGW(p:Pixel)->vec4f{
  if !hit&&!submerged{return vec4f((openViewGW(e,r)+glare)*vignette,1.);}
  var col=vec3f(0.);
  if !hit{col=skyB(r);}
- else if found.w>1.5{
-  col=hazeGW(rollShadeGW(alongGW(e,r,l),r,found.y,u32(found.z+.5),t,l*1.04/max(1.,camera.resolution.y)),r,l);}
  else{
-  let q=alongGW(e,r,l);let edge=coastBlendB(q.xz);
+  let seen=alongGW(e,r,l);let curled=found.w>0.;
+  var q=seen;var u=0.;var amount=0.;if curled{q.z-=found.z;u=floor(found.w)/255.;amount=fract(found.w)/.99;}
+  let edge=coastBlendB(q.xz);
   let base=terrainB(q.xz);let skin=min(.023,max(0.,base.w));
-  let depth=mix(base.y,max(0.,q.y-base.x-skin),smoothstep(.014,.085,base.y));
-  var slope=found.yz;
-  if edge<1.{slope=mix(surfaceSlopeGW(q.xz),slope,edge);}
-  let normal=normalize(vec3f(-slope.x,1.,-slope.y));
-  let steep=length(slope);
+  var depth=mix(base.y,max(0.,q.y-base.x-skin),smoothstep(.014,.085,base.y));
+  if curled{depth=mix(depth,base.y,saturate(amount*8.));q.y=mix(q.y,base.x+base.y,saturate(amount*8.));}
+  var slope=found.yz;if curled{slope=surfaceSlopeGW(q.xz);}
+  else if edge<1.{slope=mix(surfaceSlopeGW(q.xz),slope,edge);}
+  var normal=normalize(vec3f(-slope.x,1.,-slope.y));
+  if curled{
+   var bent=unpackNormalGW(found.y);if dot(bent,r)>0.{bent=normalize(bent-r*(dot(bent,r)*1.6));}
+   normal=normalize(mix(normal,bent,smoothstep(.02,.55,amount)));}
+  let turned=smoothstep(.02,.3,amount);
+  let lip=turned*smoothstep(.2,.36,u)*(1.-smoothstep(.56,.74,u));
+  let barrel=turned*smoothstep(.44,.58,u)*(1.-smoothstep(.8,.96,u));
+  let steep=min(3.,length(slope)+2.*turned);
   let light=max(0.,dot(normal,normalize(vec3f(.27,.46,-.93))));let footprint=l*1.04/max(1.,camera.resolution.y);
   var damp=vec3f(0.);
   if depth<.038{
@@ -364,7 +402,7 @@ fn beachSceneGW(p:Pixel)->vec4f{
   if depth>.002{
    let radial=distance(q.xz,controls[2].xy);
    var bend=vec2f(0.);if radial<15.9{bend=lensB(q.xz,0.).xy;}
-   var fine=vec2f(0.);if l<45.{fine=windRippleGW(q.xz,t,footprint/max(.11,-r.y),depth)*(1.-smoothstep(24.,45.,l));}
+   var fine=vec2f(0.);if l<45.{fine=windRippleGW(q.xz+turned*vec2f(0.,u*2.1-t*.5),t,footprint/max(.11,-r.y),depth)*(1.-smoothstep(24.,45.,l))*(1.+.6*turned);}
    fine*=1.-.95*max(.76*base.w/(.016+max(0.,base.w)),.88*smoothstep(.0014,.009,base.w));
    let tilt=bend*.82+fine;
    let n=normalize(normal+vec3f(-tilt.x,0.,-tilt.y)/(1.+l*.024));
@@ -374,7 +412,8 @@ fn beachSceneGW(p:Pixel)->vec4f{
    var water=vec3f(.012,.134,.205);
    if l<35.{water=mix(waterBodyGW(q-vec3f(0.,skin,0.),r,normalize(mix(normal,n,.18+.42*roller)),depth,l,gas.x/(.038+max(0.,gas.x)),roller,e,base.x),water,smoothstep(21.,35.,l));}
    let soft=smoothstep(.003,.025,footprint);
-   col=mix(water,skyB(mirrored),fres)+vec3f(1.,.65,.23)*mix(.12,1.,sheetDepth)*(9.*pow(spec,mix(990.,140.,soft))/(1.+6.*soft)+.52*pow(spec,30.));
+   var seenSky=skyB(mirrored);if curled{seenSky=mix(seenSky,water*.9+vec3f(.01,.03,.04),turned*smoothstep(.04,-.22,mirrored.y));}
+   col=mix(water,seenSky,fres*(1.-.5*barrel))+vec3f(1.,.65,.23)*mix(.12,1.,sheetDepth)*(9.*pow(spec,mix(990.,140.,soft))/(1.+6.*soft)+.52*pow(spec,30.));
    let face=smoothstep(.12,.6,steep)*smoothstep(.06,.3,depth)*(1.-smoothstep(27.,57.,l));
    if face>0.{
     let through=mix(vec3f(.008,.11,.17),vec3f(.1,.43,.4),smoothstep(.3,.95,normal.y))*(.6+.5*light);
@@ -382,36 +421,34 @@ fn beachSceneGW(p:Pixel)->vec4f{
    let facet=(1.-smoothstep(.19,.79,depth))*(1.-.88*roller)*mix(.32,1.,sheetDepth)*dot(fine,vec2f(.18,-.98))*.7;
    col=col*clamp(1.+facet*1.7,.69,1.32)+vec3f(.68,.85,.94)*.16*smoothstep(.058,.19,facet);
    col=mix(damp,col,smoothstep(.002,.038,depth));
-   if steep>.22&&l<60.{col=cascadeGW(col,q,depth,light,t,footprint);}
+   if turned>0.{
+    let cords=foamNoise(vec2f(q.x*8.+1.6*foamNoise(vec2f(q.x*2.1,u*7.-t*2.4)),u*13.-t*4.2));
+    let backlit=vec3f(.06,.42,.34)*(.55+.6*cords)*smoothstep(-.3,.95,-r.z);
+    col=mix(col,backlit+col*.25,lip*(1.-fres)*.62);
+    col=mix(col,col*vec3f(.16,.4,.46)+vec3f(0.,.012,.018),barrel*.9*(1.-.3*cords));
+    col*=1.+turned*(cords-.5)*.3;}
+
+   var curlFoam=0.;
+   if curled{
+    let ragged=foamNoise(vec2f(q.x*3.7,t*1.9));
+    curlFoam=turned*max(.82*smoothstep(.27+.12*ragged,.42,u)*(1.-smoothstep(.45,.54,u)),max(.62*smoothstep(.78,.92,u),.3*smoothstep(.08,.26,u)*(1.-smoothstep(.3,.45,u))));}
+  if foamHere||curlFoam>0.{
+    var falling=0.;if joined>.002{falling=max(0.,-jetColumnGW(q).w);}
+    let crash=smoothstep(.008,.11,joined)*(.35+.65*smoothstep(.42,3.,falling));
+    let shallows=1.-smoothstep(.1,.3,base.y);
+    let mass=gas.y*mix(.3,1.7,max(shallows,crash))+gas.z*1.1;
+    if mass>.00012||crash>.001||curlFoam>0.{
+     let lace=foamMaterialGW(q.xz-vec2f(0.,q.y*.8),vec2f(0.,turned*(u-.5)*2.4),footprint);
+     let present=smoothstep(.00012,.0012,mass+crash*.002)*max(smoothstep(.003,.009,base.y),smoothstep(.00012,.00047,gas.z)*smoothstep(.2,.36,base.z));
+     let fill=max(max(mass/(mass+.009),crash*.76)*present*(1.-.45*lip),curlFoam);
+     let soft=.035+min(.12,footprint*2.5);
+     let cover=smoothstep(1.-fill-soft,1.-fill+soft,lace.field)*smoothstep(.02,.14,fill);
+     let thick=smoothstep(1.-fill,1.-fill+.55,lace.field);
+     let bubble=mix(lace.bubble,.55,smoothstep(.003,.015,footprint));
+     let body=saturate(.08+light*.34+.3*thick-lace.lit*.9*(1.-smoothstep(.004,.02,footprint))+.14*normal.y);
+     let milk=mix(vec3f(.2,.37,.42),vec3f(.975,.94,.884),body)*vec3f(1.29,1.25,1.22)*(.62+.42*bubble)*(1.-.3*barrel);
+     col=mix(col,milk,cover*(.62+.34*thick)*(1.-smoothstep(25.,47.,l)));}}
   }
-  var rolled=RollWashGW(0.,0.,0.);if depth>.002&&l<47.{rolled=rollWashAtGW(q);}
-  if foamHere{
-   var falling=0.;if joined>.002{falling=max(0.,-jetColumnGW(q).w);}
-   let crash=smoothstep(.008,.11,joined)*(.35+.65*smoothstep(.42,3.,falling));
-   let shallows=1.-smoothstep(.1,.3,base.y);
-   let mass=gas.y*mix(.3,1.7,max(shallows,crash))+gas.z*1.1;
-   if mass>.00012||crash>.001{
-    let carried=q.xz+vec2f(0.,q.y*.6);
-    let flow=flowAtGW(q.xz);
-    let broad=foamFieldGW(carried,flow,t,footprint);
-    let small=foamTapGW(mat2x2f(.8,.6,-.6,.8)*(carried-flow*.3)*1.63,footprint*834.);
-    let fill=max(mass/(mass+.009),crash*.76);
-    let field=mix(broad.x,small.x,.36);
-    let cover=smoothstep(1.-fill-.1,1.-fill+.16,field)*smoothstep(.00012,.0012,mass+crash*.002);
-    let bubble=mix(small.y,.55,smoothstep(.003,.015,footprint));
-    let body=saturate(.04+light*.36+.4*smoothstep(1.-fill,1.,field)+small.z*.3);
-    let milk=mix(vec3f(.16,.315,.36),vec3f(.975,.939,.882),body)*vec3f(1.31,1.27,1.24)*(.5+.6*bubble);
-    let opacity=cover*(.29+.5*smoothstep(.001,.009,mass)+.06*crash)*max(smoothstep(.003,.009,base.y),smoothstep(.00012,.00047,gas.z)*smoothstep(.2,.36,base.z))*(1.-smoothstep(25.,47.,l));
-    col=mix(col,milk,saturate(opacity));}}
-  if rolled.wash+rolled.face>.001{
-   let surge=foamTapGW(vec2f(q.x*.47,q.z*.36-q.y*.5-t*1.25),footprint*210.);
-   let lace=foamTapGW(vec2f(q.x*1.13+.21,q.z*.95-q.y*1.3-t*2.6),footprint*480.);
-   let field=.62*surge.x+.38*lace.x;
-   let fill=max(rolled.wash*.74,rolled.face*.5);
-   let cover=smoothstep(1.-fill-.08,1.-fill+.2,field)*smoothstep(.02,.2,fill)*smoothstep(.01,.06,depth);
-   let white=mix(vec3f(.3,.5,.55),vec3f(1.22,1.15,1.06),saturate(.25+light*.4+lace.z*.45))*(.66+.36*lace.y);
-   col=mix(col,white,cover*.86);}
-  col=mix(col,vec3f(.008,.15,.16)+col*vec3f(.05,.13,.13)+vec3f(.09,.3,.27)*smoothstep(.42,.86,foamTapGW(vec2f(q.x*1.6,q.y*.5-t*1.9),footprint*480.).x),saturate(rolled.shade));
   col=hazeGW(col,r,l);}
  if hit&&l>31.{col=farBlendGW(col,e,r,l);}
  if submerged{

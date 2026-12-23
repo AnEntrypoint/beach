@@ -1,6 +1,8 @@
 export const passes=[
 {shader:'groundBakeGW',count:262144},
-{shader:'meshVertexGW',count:148225},
+{shader:'rollScanGW',count:512},
+{shader:'rollWidenGW',count:512},
+{shader:'meshVertexGW',count:172865},
 {shader:'meshVertGW',raster:{fragment:'meshFragGW',color:'hitMapGW',depth:'meshDepthGW',args:'meshArgsGW',indices:'meshIndexGW',offset:0,draws:1}},
 {shader:'traceCanopyGW',target:'canopyView'},
 {shader:'traceCoverGW',target:'coverView'},
