@@ -4,6 +4,7 @@ export const passes=[
 {shader:'rollWidenGW',count:512},
 {shader:'meshVertexGW',count:172865},
 {shader:'meshVertGW',raster:{fragment:'meshFragGW',color:'hitMapGW',depth:'meshDepthGW',args:'meshArgsGW',indices:'meshIndexGW',offset:0,draws:1}},
+{shader:'carryFoamGW',count:9216},
 {shader:'traceCanopyGW',target:'canopyView'},
 {shader:'traceCoverGW',target:'coverView'},
 {shader:'beachGW',target:'surface'},

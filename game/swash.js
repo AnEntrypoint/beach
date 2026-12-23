@@ -201,6 +201,15 @@ fn sampleKeepGW(n:u32,slot:i32,shiftGW:vec2i,sparse:bool)->f32{
 fn survivesGW(n:u32)->f32{return alignedfizz[294912u+n].x;}
 fn capTapGW(n:u32,factor:f32)->f32{
  let f=earlierGW(n);let split=splitFoamGW(f,n,factor);if split<=0.{return f.z;}return f.z+split*survivesGW(n);}
+fn stirPotentialGW(p:vec2f,t:f32)->f32{
+ let turned=mat2x2f(.8,.6,-.6,.8)*p;
+ return .62*foamNoise(turned*.85+vec2f(.11,-.07)*t)+.24*foamNoise(mat2x2f(.28,.96,-.96,.28)*p*2.3+vec2f(-.19,.23)*t);}
+fn stirGW(p:vec2f,t:f32)->vec2f{let e=vec2f(.09,0.);
+ return vec2f(stirPotentialGW(p+e.yx,t)-stirPotentialGW(p-e.yx,t),stirPotentialGW(p-e,t)-stirPotentialGW(p+e,t))/(2.*e.x);}
+fn patchyDepositGW(p:vec2f,t:f32)->f32{
+ let turned=mat2x2f(.6,.8,-.8,.6)*p;
+ let coarse=foamNoise(turned*1.15+vec2f(.31,.17)*t);let fine=foamNoise(mat2x2f(.96,.28,-.28,.96)*p*3.1-vec2f(.23,-.41)*t);
+ return .04+2.6*smoothstep(.38,.72,.66*coarse+.34*fine);}
 fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  if controls[3].w>0.{return vec4f(0.);}
  let j=vec2i(i32(i%N),i32(i/N));let v=curGW(i);let depthF=shore[i].y;let tick=min(.0372,dt);
@@ -233,7 +242,9 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
   let heldGW=smoothstep(.00036,.0012,liveSample.x);
   liveSample.x*=heldGW;liveSample.z*=heldGW;}
  let prev=vec4f(0.,liveSample.x,0.,liveSample.y);
- let trailP=vec2f(j)-12.*tick*flowHere.zw;let tr=vec2i(floor(trailP));let tw=fract(trailP);
+ let place=(vec2f(j)+.5)/12.-16.+gridB();let now=controls[1].x;
+ let eddy=stirGW(place,now)*smoothstep(.012,.11,depthF)*(.22+.5*smoothstep(.08,.9,length(v.xy)));
+ let trailP=vec2f(j)-12.*tick*(flowHere.zw+eddy);let tr=vec2i(floor(trailP));let tw=fract(trailP);
  let residue=mix(mix(capTapGW(idx(tr),factor),capTapGW(idx(tr+ex),factor),tw.x),mix(capTapGW(idx(tr+ez),factor),capTapGW(idx(tr+1),factor),tw.x),tw.y);
 
  let posAir=vec2f(j)-12.*tick*v.xy;let ia=vec2i(floor(posAir));let fa=fract(posAir);let offAir=vec2i(1,0);
@@ -331,7 +342,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let savedDrainB=drain*.22*smoothstep(.008,.031,raft)*(1.-runningB);
  let residueLossB=.074+.047*max(0.,divergence)+.58*smoothstep(.18,.46,depthF);
  var deposited=shedB+survivorB+savedDrainB;
- if deposited>0.{deposited*=survivesGW(i);}
+ if deposited>0.{deposited*=survivesGW(i)*patchyDepositGW(place,now);}
  let caps=min(.064,residue*exp(-tick*residueLossB/lingerB)+deposited);
  var burst=0.;
  if caps>0.{
