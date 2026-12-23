@@ -72,11 +72,6 @@ fn wavelet(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,con
  let wind=vec2f(.11,.31)*smoothstep(.45,.9,h)*seaWeight;
  let airFlow=vel+wind;let strength=length(airFlow);let dir=airFlow/(.12+strength);
  var drive=0.;let deepChop=smoothstep(.22,.94,h);
- if h>.22{
- let breeze=seaWeight*smoothstep(.44,.94,h)*(1.-smoothstep(.32,1.35,speed));
- let gustA=sin(dot(p,vec2f(5.8,8.1))-9.9*t+1.5*foamNoise(p*.9));
- let gustB=sin(dot(p,vec2f(-8.4,4.2))-9.55*t+2.*foamNoise(p*1.3));
- drive=breeze*(.085*gustA+.064*gustB)+deepChop*(.12*gustA+.094*gustB);}
  if strength>.025{
  let grains=vec2f(foamNoise(p*6.),foamNoise(p.yx*5.1+12.))-.5;
  drive+=mix(.24,1.,smoothstep(.12,.65,h))*(1.-.88*deepChop)*smoothstep(.025,.23,strength)*dot(dir,grains)*(1.08+2.78*min(1.,speed)+1.04*flow.z)*sin(t*16.+foamNoise(p*2.)*6.);}

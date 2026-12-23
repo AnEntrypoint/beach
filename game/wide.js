@@ -245,18 +245,21 @@ fn surfaceSlopeGW(p:vec2f)->vec2f{
 
 fn rippleTapGW(uv:vec2f,texels:f32)->vec2f{
  return textureSampleLevel(rippleTileGW,repeatSampler,uv,max(0.,log2(texels))).xy*2.-1.;}
-fn windRippleGW(p:vec2f,foot:f32,depth:f32)->vec2f{
- let u=p/CARRY_STEP_GW;let c=vec2i(floor(u));let f=smoothstep(vec2f(0.),vec2f(1.),fract(u));
- var power=0.;var fine=vec2f(0.);var chop=vec2f(0.);
+fn carriedGW(p:vec2f)->vec4f{
+ let u=p/CARRY_STEP_GW-.5;let c=vec2i(floor(u));let f=fract(u);
+ var sum=vec4f(0.);
  for(var k=0;k<4;k++){
-  let o=vec2i(k&1,k>>1);let side=select(1.-f,f,o==vec2i(1));let share=side.x*side.y;
-  if share<=.001{continue;}
-  let at=p-foamCarryGW[9216u+carrySlotGW(c+o)].xy;let turned=mat2x2f(.8,.6,-.6,.8)*at;
-  power+=share*share;
-  fine+=share*(rippleTapGW(at*1.37,foot*351.)+rippleTapGW(turned*.93,foot*238.));
-  chop+=share*(rippleTapGW(turned*.31,foot*79.)+rippleTapGW(at.yx*.097,foot*25.));}
- return (fine*.23*smoothstep(.003,.08,depth)+chop*.27*smoothstep(.12,.6,depth))*inverseSqrt(power);}
-
+  let o=vec2i(k&1,k>>1);let side=select(1.-f,f,o==vec2i(1));let slot=carrySlotGW(c+o);
+  sum+=side.x*side.y*vec4f(foamCarryGW[slot].xy,foamCarryGW[9216u+slot].xy);}
+ return sum;}
+fn windRippleGW(p:vec2f,foot:f32,depth:f32)->vec2f{
+ let carried=carriedGW(p);let at=p-carried.xy;let turned=mat2x2f(.8,.6,-.6,.8)*at;
+ let fine=rippleTapGW(at*1.37,foot*351.)+rippleTapGW(turned*.93,foot*238.);
+ let chop=rippleTapGW(turned*.31,foot*79.)+rippleTapGW(at.yx*.097,foot*25.);
+ let speed=length(carried.zw);let way=carried.zw/max(.001,speed);
+ var slope=fine*.23*smoothstep(.003,.08,depth)+chop*.27*smoothstep(.12,.6,depth);
+ slope=mix(slope,way*dot(slope,way)*1.7,.7*smoothstep(.05,.8,speed));
+ return slope*mix(.3,1.25,smoothstep(.02,.9,speed));}
 fn foamTapGW(p:vec2f,footprint:f32)->vec3f{
  return textureSampleLevel(foamTileGW,repeatSampler,p,max(0.,log2(footprint))).xyz;}
 struct FoamGW{field:f32,lit:f32,bubble:f32}
@@ -282,40 +285,36 @@ fn carryFoamGW(i:u32){
  let node=first+(((slot-first)%96)+96)%96;
  let held=foamCarryGW[i];let tag=carryTagGW(node);let t=controls[1].x;
  var offset=held.xy;var passed=clamp(t-held.z,0.,.05);
- if held.w!=tag{offset=fract(vec2f(node)*vec2f(.618034,.754878))*11.;passed=0.;}
- var sum=vec2f(0.);var total=0.;var deep=0.;var stream=vec2f(0.);var wet=0.;
+ var pace=foamCarryGW[9216u+i].xy;
+ var around=vec2f(0.);var known=0.;
+ for(var k=0;k<4;k++){
+  let next=node+vec2i(select(0,select(-1,1,k==1),k<2),select(0,select(-1,1,k==3),k>1));let other=foamCarryGW[carrySlotGW(next)];
+  if other.w==carryTagGW(next){around+=other.xy;known+=1.;}}
+ around/=max(1.,known);
+ if held.w!=tag{offset=around;passed=0.;pace=vec2f(0.);}
+ offset=mix(offset,select(offset,around,known>0.),1.-exp(-passed*11.));
+ var stream=vec2f(0.);var wet=0.;
  for(var k=0;k<25;k++){
-  let at=(vec2f(node)+(vec2f(f32(k%5),f32(k/5))-2.)*.3)*CARRY_STEP_GW;
+  let at=(vec2f(node)+(vec2f(f32(k%5),f32(k/5))-2.)*.7)*CARRY_STEP_GW;
   let j=vec2i(floor((at-gridB()+16.)*12.));if any(j<vec2i(0))||any(j>=vec2i(384)){continue;}
   let n=idx(j);if shore[n].y<=.003{continue;}
-  stream+=curGW(u32(n)).xy;wet+=1.;
-  let gas=foamNowGW(n);let drive=fdGW(n);
-  let weight=.00002+gas.y+gas.z;
-  sum+=weight*mix(drive.xy,drive.zw,gas.z/max(.00001,gas.y+gas.z));deep+=weight*shore[n].y;total+=weight;}
- if total>0.{let drift=sum/total;offset+=drift*min(1.,mix(6.,.3,smoothstep(.08,.3,deep/total))/max(.001,length(drift)))*smoothstep(.015,.08,length(drift))*mix(1.,2.,1.-smoothstep(.03,.14,deep/total))*passed;}
- foamCarryGW[i]=vec4f(offset,t,tag);
- let before=foamCarryGW[9216u+i];
- var carried=before.xy;var rush=vec2f(0.);
+  stream+=curGW(u32(n)).xy;wet+=1.;}
+ var motion=vec2f(0.);
  let at=(vec2f(node)+.5)*CARRY_STEP_GW;
- if wet>0.&&all(abs(at-gridB())<vec2f(15.)){
-  let flow=stream/wet;let speed=length(flow);let ahead=flow/max(.001,speed);let film=terrainB(at).y;
-  let drop=(curlSeaGW(at-ahead*.45)-curlSeaGW(at+ahead*.45))/.9;
-  rush=ahead*1.4*sqrt(9.81*max(0.,film))*smoothstep(.06,.45,drop)*smoothstep(.1,.6,speed)*smoothstep(.04,.15,film);}
- offset+=rush*passed;foamCarryGW[i]=vec4f(offset,t,tag);var since=clamp(t-before.z,0.,.05);
- if before.w!=tag{carried=fract(vec2f(node)*vec2f(.754878,.569840))*9.;since=0.;}
- if wet>0.{let flow=stream/wet;carried+=flow*min(1.,2.5/max(.001,length(flow)))*smoothstep(.015,.08,length(flow))*since;}
- carried+=rush*since;
- foamCarryGW[9216u+i]=vec4f(carried,t,tag);}
+ if wet>0.{
+  let flow=stream/wet;let speed=length(flow);let ahead=flow/max(.001,speed);
+  motion=ahead*min(2.5,speed)*smoothstep(.015,.08,speed);
+  if all(abs(at-gridB())<vec2f(15.)){
+   let fall=vec2f(curlSeaGW(at-vec2f(.9,0.))-curlSeaGW(at+vec2f(.9,0.)),curlSeaGW(at-vec2f(0.,.9))-curlSeaGW(at+vec2f(0.,.9)))/1.8;
+   let steep=length(fall);let way=fall/max(.001,steep);let deep=max(0.,terrainB(at).y);
+   let top=smoothstep(.1,.45,steep)*smoothstep(-.2,.3,way.y)*smoothstep(.04,.15,deep);
+   motion=mix(motion,way*min(3.5,1.1*sqrt(9.81*deep)),top);}}
+ pace=mix(pace,motion,1.-exp(-passed*2.5));
+ offset+=pace*passed;
+ foamCarryGW[i]=vec4f(offset,t,tag);
+ foamCarryGW[9216u+i]=vec4f(pace,0.,0.);}
 fn foamMaterialGW(p:vec2f,shift:vec2f,footprint:f32)->FoamGW{
- let u=p/CARRY_STEP_GW;let c=vec2i(floor(u));let f=smoothstep(vec2f(0.),vec2f(1.),fract(u));
- var power=0.;var sum=FoamGW(0.,0.,0.);
- for(var k=0;k<4;k++){
-  let o=vec2i(k&1,k>>1);let side=select(1.-f,f,o==vec2i(1));let share=side.x*side.y;
-  if share<=.001{continue;}
-  let one=foamLayGW(p-foamCarryGW[carrySlotGW(c+o)].xy+shift,footprint);
-  power+=share*share;sum.field+=share*(one.field-.5);sum.lit+=share*one.lit;sum.bubble+=share*one.bubble;}
- return FoamGW(.5+sum.field*inverseSqrt(power),sum.lit,sum.bubble);}
-
+ return foamLayGW(p-2.*carriedGW(p).xy+shift,footprint);}
 fn waterBodyGW(q:vec3f,r:vec3f,n:vec3f,depth:f32,l:f32,foam:f32,roller:f32,eye:vec3f,floorY:f32)->vec3f{
  let ray=refract(r,n,.751);let down=max(.29,-ray.y);var len=min(4.,depth/down);
  if l<18.{let bedY=terrainB(q.xz+ray.xz*len).x;len=mix(clamp((q.y-bedY)/down,len*.4,len*1.6),len,smoothstep(13.,18.,l));}
@@ -423,12 +422,12 @@ fn beachSceneGW(p:Pixel)->vec4f{
      var held_=0.;if curlOnGW(){let field=curlFieldGW(m);if field.amount>0.{held_=smoothstep(0.,.5,field.amount)*smoothstep(.1,.7,-dot(slope,field.way))*(1.-smoothstep(.55,.92,curlRiseGW(field,level).x));}}
      let fill=max(mass/(mass+.009),crash*.76)*present*(1.-held_);
      let soft=.035+min(.12,footprint*2.5);
-     let cover=smoothstep(1.-fill-soft,1.-fill+soft,lace.field)*smoothstep(.02,.14,fill);
+     let cover=smoothstep(1.-fill-soft,1.-fill+soft,lace.field)*smoothstep(.008,.03,fill)*(1.-.92*smoothstep(.3,.85,steep));
      let thick=smoothstep(1.-fill,1.-fill+.55,lace.field);
      let bubble=mix(lace.bubble,.55,smoothstep(.003,.015,footprint));
      let body=saturate(.08+light*.34+.3*thick-lace.lit*.9*(1.-smoothstep(.004,.02,footprint))+.14*normal.y);
      let milk=mix(vec3f(.2,.37,.42),vec3f(.975,.94,.884),body)*vec3f(1.29,1.25,1.22)*(.62+.42*bubble);
-     col=mix(col,milk,cover*(.62+.34*thick)*(1.-smoothstep(25.,47.,l)));}}
+     col=mix(col,milk,cover*(.88+.1*thick)*(1.-smoothstep(25.,47.,l)));}}
   }
   col=hazeGW(col,r,l);}
  if hit&&l>31.{col=farBlendGW(col,e,r,l);}
