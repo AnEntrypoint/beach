@@ -58,16 +58,18 @@ async function start() {
 
   say('Reading the shore…');
   const names = options.room ? [...MODULES, 'figures'] : MODULES;
-  const [front, ...rest] = await Promise.all(names.map(name => import('../game/' + name + '.js')));
-  const fell = await import('../game/fell.js');
+  const light = pointer.touch || options.fast;
+  const [[front, ...rest], fell, frame] = await Promise.all([
+    Promise.all(names.map(name => import('../game/' + name + '.js'))),
+    import('../game/fell.js'),
+    import('../game/' + (light ? 'phoneFrame' : 'wideFrame') + '.js'),
+  ]);
   const { tickFell, fellFrame, placeFrame } = fell;
   const persistent = !options.bench && (options.woodcraft || options.room);
   fell.openWorld({ name: persistent && !options.room ? '' : null, seed: options.room ? seedOf(options.room) : 0, quality: options.tier, fresh: options.fresh });
   if (persistent) addEventListener('pagehide', fell.persist);
-  const light = pointer.touch || options.fast;
-  const [phone, wide] = await Promise.all(['phoneFrame', 'wideFrame'].map(name => import('../game/' + name + '.js')));
   const bakes = front.passes.filter(pass => light || pass.shader !== 'phoneBakeGW');
-  const layout = light ? phone.passes : wide.passes;
+  const layout = frame.passes;
   const modules = [front, ...rest];
   const config = {
     canvas: screen,
@@ -103,12 +105,12 @@ async function start() {
   const report = options.shown ? createStats(document.getElementById('stats')) : null;
   const { bench } = options;
   if (bench) front.replayBreak(bench.route);
-  let last = performance.now(), frames = 0, ticks = 0, wanted = '', since = 0, extent = null;
+  let last = performance.now(), frames = 0, ticks = 0, wantedWidth = 0, wantedHeight = 0, since = 0, extent = null;
 
   function measureExtent(now) {
-    const next = [view.width, view.height].map(v => Math.max(1, Math.round(v * ceiling)));
-    if (next.join() !== wanted) { wanted = next.join(); since = now; }
-    if (!extent || now - since > 150) extent = next;
+    const width = Math.max(1, Math.round(view.width * ceiling)), height = Math.max(1, Math.round(view.height * ceiling));
+    if (width !== wantedWidth || height !== wantedHeight) { wantedWidth = width; wantedHeight = height; since = now; }
+    if (!extent || now - since > 150 && (width !== extent[0] || height !== extent[1])) extent = [width, height];
     return extent;
   }
 

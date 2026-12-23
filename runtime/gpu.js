@@ -72,7 +72,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     }
   }
   decls.set('tierGW', library(['fn tierGW()->u32{return ' + tier + 'u;}']).get('tierGW'));
-  const chosen = passes.filter(p => p.target !== 'display' && (!p.tiers || p.tiers.includes(tier)));
+  const chosen = passes.filter(p => p.target !== 'display' && (!p.tiers || p.tiers.includes(tier)) && (!p.look || looks.includes(p.look)));
   const targets = new Set(chosen.filter(p => !p.inPlace).map(p => p.target).filter(t => t in bufferSpecs));
   const buffers = new Map(), images = new Map(), screens = new Map();
   const samplers = Object.fromEntries(Object.entries(SAMPLERS).map(([k, v]) => [k, device.createSampler(v)]));
@@ -94,6 +94,19 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
 
   const mips = mipmapper(device);
   const loadedTextures = [];
+  const externals = new Set([...Object.keys(textureSpecs), ...Object.keys(SAMPLERS), 'camera']);
+
+  function reached(pass) {
+    const { raster } = pass;
+    const target = pass.target && pass.target !== 'surface' && !(pass.target in textureSpecs) ? pass.target : null;
+    const visible = new Set(externals);
+    visible.delete(pass.target);
+    visible.delete(raster?.color);
+    visible.delete(raster?.depth);
+    const roots = target ? [pass.shader, target] : raster?.fragment ? [pass.shader, raster.fragment] : [pass.shader];
+    return closure(decls, roots, visible);
+  }
+  const used = new Set(chosen.flatMap(pass => [...reached(pass).outside, pass.target, pass.raster?.color, pass.raster?.depth]));
   const uploadCompressed = async (name, spec) => {
     if (tier === 0 || !spec.compressed || !supportsCompressed(device)) return false;
     const path = small ? spec.compressed.small : spec.compressed.source;
@@ -158,7 +171,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     loadedTextures.push(texture);
   };
   const baking = generated ? bakeTextures(device, { small }) : {};
-  const pictures = Object.entries(textureSpecs).filter(([name, s]) => (s.source || s.paint) && !(generated && bakedNames.includes(name)));
+  const pictures = Object.entries(textureSpecs).filter(([name, s]) => used.has(name) && (s.source || s.paint) && !(generated && bakedNames.includes(name)));
   const streamed = pictures.filter(([, spec]) => spec.later && !eager);
   const uploading = Promise.all(pictures.filter(([, spec]) => !spec.later || eager).map(([name, spec]) => upload(name, spec)));
   for (const [name, spec] of streamed) {
@@ -167,13 +180,13 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     images.set(name, stand.createView());
   }
 
-  const screenSpecs = Object.fromEntries(Object.entries(textureSpecs).filter(([, s]) => !s.source && !s.paint));
+  const screenSpecs = Object.fromEntries(Object.entries(textureSpecs).filter(([name, s]) => used.has(name) && !s.source && !s.paint));
   const formatOf = name => name === 'surface' ? canvasFormat : screenSpecs[name].format;
   const camera = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniforms = device.createBuffer({ size: SLOT * chosen.length, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const uniformData = new ArrayBuffer(SLOT * chosen.length);
+  let stale = true;
   const asCount = new Uint32Array(uniformData), asTime = new Float32Array(uniformData);
-  const externals = new Set([...Object.keys(textureSpecs), ...Object.keys(SAMPLERS), 'camera']);
 
   async function build(pass, slot) {
     const name = pass.shader, entry = decls.get(name);
@@ -182,12 +195,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     const render = pass.target === 'surface' || pass.target in screenSpecs;
     const target = !render && pass.target ? pass.target : null;
     const indices = raster?.indices ? bufferNamed(raster.indices).copies[0] : null;
-    const visible = new Set(externals);
-    visible.delete(pass.target);
-    visible.delete(raster?.color);
-    visible.delete(raster?.depth);
-    const roots = target ? [name, target] : raster?.fragment ? [name, raster.fragment] : [name];
-    const { body, outside } = closure(decls, roots, visible);
+    const { body, outside } = reached(pass);
     const stage = raster ? GPUShaderStage.VERTEX : render ? GPUShaderStage.FRAGMENT : GPUShaderStage.COMPUTE;
     const layout = [], resources = [], swapping = [];
     const enables = new Set(body.filter(d => d.needs).map(d => FEATURE_ENABLES[d.needs]));
@@ -245,6 +253,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
         code += '@compute @workgroup_size(64) fn main_(@builtin(global_invocation_id) g:vec3u){if g.x>=pass_.count{return;}' + name + '(g.x);}\n';
       }
       asCount[slot * SLOT / 4] = count;
+      stale = true;
     } else count = pass.count;
 
     const bindLayout = device.createBindGroupLayout({ entries: layout });
@@ -321,17 +330,24 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
   }
 
   let frames = 0, ticks = 0;
+  const replaced = new Set();
   function frame({ output, outputSize, flags, skip, sim }) {
     const scaled = outputSize[0] !== size[0] || outputSize[1] !== size[1];
     const surface = scaled ? presenter.target(size[0], size[1]) : output;
-    const replaced = new Set(steps.map(step => step?.replaces && flags.has(step.when) ? step.replaces : null));
+    replaced.clear();
+    for (const step of steps) if (step?.replaces && flags.has(step.when)) replaced.add(step.replaces);
     const due = step => !skip.has(step.name) && !replaced.has(step.name)      && (!step.when || flags.has(step.when))
       && (!step.sim || sim.run)
       && (step.sim ? ticks : frames) % step.every === 0;
     for (const flag of flags) summon(flag);
     const running = steps.filter(step => step && due(step));
-    for (const step of running) if (step.uniformed) asTime[step.slot * SLOT / 4 + 1] = (step.sim ? sim.dt : sim.frame) * step.every;
-    device.queue.writeBuffer(uniforms, 0, uniformData);
+    for (const step of running) {
+      if (!step.uniformed) continue;
+      const at = step.slot * SLOT / 4 + 1, elapsed = Math.fround((step.sim ? sim.dt : sim.frame) * step.every);
+      if (asTime[at] !== elapsed) { asTime[at] = elapsed; stale = true; }
+    }
+    if (stale) device.queue.writeBuffer(uniforms, 0, uniformData);
+    stale = false;
 
     const encoder = device.createCommandEncoder();
     let compute = null;
@@ -405,7 +421,7 @@ export async function createMachine(device, { modules, passes, canvasFormat, ass
     return bytes;
   }
 
-  const bytesPerTexel = { r16float: 2, rg16float: 4, rgba16float: 8, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, r32uint: 4, depth32float: 4, r8unorm: 1 };
+  const bytesPerTexel = { rgba32float: 16, r16float: 2, rg16float: 4, rgba16float: 8, rg8unorm: 2, rgba8unorm: 4, 'rgba8unorm-srgb': 4, r32uint: 4, depth32float: 4, r8unorm: 1 };
   function memory() {
     let bytes = 0;
     for (const entry of buffers.values()) bytes += entry.size * entry.copies.length;

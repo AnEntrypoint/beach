@@ -36,9 +36,10 @@ fn farSeaGW(e:vec3f,r:vec3f,fallback:f32)->vec3f{
  let spread=.00032+wave.z*wave.z*.5+.000002*far;
  let off=normalize(sun-r)-n;
  col+=vec3f(1.,.7,.36)*min(2.4,.0009/spread*exp(-dot(off.xz,off.xz)/spread*.8))*(.35+.65*saturate(mirror*6.));
- let cap=noiseLandGW(p/17.)*noiseLandGW(p/3.1);
- let white=smoothstep(.55,.72,cap+length(wave.xy)*.9-.08)*(1.-smoothstep(.6,2.6,foot));
- col=mix(col,vec3f(.86,.82,.8),.7*white);
+ if foot<2.6{
+  let cap=noiseLandGW(p/17.)*noiseLandGW(p/3.1);
+  let white=smoothstep(.55,.72,cap+length(wave.xy)*.9-.08)*(1.-smoothstep(.6,2.6,foot));
+  col=mix(col,vec3f(.86,.82,.8),.7*white);}
  return mix(col,horizonTintGW(r),farHazeGW(far));}
 fn farBlendGW(col:vec3f,e:vec3f,r:vec3f,l:f32)->vec3f{
  let at=alongGW(e,r,l);

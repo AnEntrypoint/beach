@@ -173,43 +173,8 @@ fn splitFoamGW(old:vec4f,n:u32,factor:f32)->f32{
 fn liveTapGW(n:u32,factor:f32,f:vec4f)->vec3f{
  return vec3f(f.y,f.w,f.y-splitFoamGW(f,n,factor));}
 
-fn readLabelGW(n:vec2i,slot:i32,shift:vec2i,sparse:bool)->vec4f{
- if sparse{return oldPatchGW(idx(n),shift);}return carryPatchGW[slot];}
-fn sampleKeepGW(n:u32,slot:i32,shiftGW:vec2i,sparse:bool)->f32{
- let baseGW=vec2i(i32(n%384u),i32(n/384u));
- let a=readLabelGW(baseGW,slot,shiftGW,sparse);let j=vec2f(f32(n%384u),f32(n/384u));
- var uv=gridB()-16.+(j+.5)/12.;
- if all(abs(a.xy-j)<vec2f(.51)){uv=a.zw+(j-a.xy)/12.;}
-
- let strength=controls[8].x;
- let scaleGW=mix(.21,.148,smoothstep(.76,1.,strength));
- var field=raftBandsGW(uv*scaleGW,strength);
-
- var lastUvGW=uv;var lastValueGW=field;
- var massGW=0.;var spatialGW=0.;
- for(var k=0;k<9;k++){
- if k==4{if all(abs(a.xy-j)<=vec2f(.51)){let w=raftSupportGW(vec2f(0.));massGW+=w;spatialGW+=w*field;}continue;}
- let d=vec2i(k%3-1,k/3-1);let b=readLabelGW(baseGW+d,slot+d.x+10*d.y,shiftGW,sparse);
- if any(abs(b.xy-j-vec2f(d))>vec2f(.51)){continue;}
- let w=raftSupportGW(vec2f(d));massGW+=w;
- let xyGW=b.zw+(j-b.xy)/12.;
- if any(xyGW!=lastUvGW){lastUvGW=xyGW;if all(xyGW==uv){lastValueGW=field;}else{lastValueGW=raftBandsGW(xyGW*scaleGW,strength);}}
- spatialGW+=w*lastValueGW;}
- if massGW>.001{field=islandJumpGW(field,spatialGW/massGW,controls[8].w);}
- let gapsGW=smoothstep(.76,1.,strength);
- return smoothstep(.356+.266*strength+.077*gapsGW,.634+.126*strength+.048*gapsGW,field);}
-fn survivesGW(n:u32)->f32{return alignedfizz[294912u+n].x;}
 fn capTapGW(n:u32,factor:f32)->f32{
- let f=earlierGW(n);let split=splitFoamGW(f,n,factor);if split<=0.{return f.z;}return f.z+split*survivesGW(n);}
-fn stirPotentialGW(p:vec2f,t:f32)->f32{
- let turned=mat2x2f(.8,.6,-.6,.8)*p;
- return .62*foamNoise(turned*.85)+.24*foamNoise(mat2x2f(.28,.96,-.96,.28)*p*2.3);}
-fn stirGW(p:vec2f,t:f32)->vec2f{let e=vec2f(.09,0.);
- return vec2f(stirPotentialGW(p+e.yx,t)-stirPotentialGW(p-e.yx,t),stirPotentialGW(p-e,t)-stirPotentialGW(p+e,t))/(2.*e.x);}
-fn patchyDepositGW(p:vec2f,t:f32)->f32{
- let turned=mat2x2f(.6,.8,-.8,.6)*p;
- let coarse=foamNoise(turned*1.15);let fine=foamNoise(mat2x2f(.96,.28,-.28,.96)*p*3.1);
- return .04+2.6*smoothstep(.38,.72,.66*coarse+.34*fine);}
+ let f=earlierGW(n);let split=splitFoamGW(f,n,factor);if split<=0.{return f.z;}return f.z+split*.5;}
 fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,controls[10].x>0.);
  if controls[3].w>0.{return vec4f(0.);}
  let j=vec2i(i32(i%N),i32(i/N));let v=curGW(i);let depthF=shore[i].y;let tick=min(.0372,dt);
@@ -218,8 +183,8 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
 
  if depthF<=.003{
   let last=earlierGW(i);
-  var leftB=last.z;if last.y>0.{leftB+=last.y*survivesGW(i);}
-  let dryingB=mix(4.6,.64,smoothstep(.0035,.009,leftB))*mix(3.,1.,smoothstep(.36,.8,shore[i].z));
+  var leftB=last.z;if last.y>0.{leftB+=last.y*.5;}
+  let dryingB=mix(.9,.35,smoothstep(.0035,.009,leftB))*mix(3.,1.,smoothstep(.36,.8,shore[i].z));
   let coreB=leftB*exp(-tick*dryingB/mix(1.,lingerB,smoothstep(.001,.006,leftB)));
   return vec4f(0.,0.,select(0.,coreB,coreB>.00009),-min(5.,dryingB));}
  let wet=smoothstep(.003,.022,depthF);
@@ -242,9 +207,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
   let heldGW=smoothstep(.00036,.0012,liveSample.x);
   liveSample.x*=heldGW;liveSample.z*=heldGW;}
  let prev=vec4f(0.,liveSample.x,0.,liveSample.y);
- let place=(vec2f(j)+.5)/12.-16.+gridB();let now=controls[1].x;
- let eddy=stirGW(place,now)*smoothstep(.012,.11,depthF)*.72*smoothstep(.02,.9,length(v.xy));
- let trailP=vec2f(j)-12.*tick*(flowHere.zw+eddy);let tr=vec2i(floor(trailP));let tw=fract(trailP);
+ let trailP=vec2f(j)-12.*tick*flowHere.zw*smoothstep(.012,.09,depthF);let tr=vec2i(floor(trailP));let tw=fract(trailP);
  let residue=mix(mix(capTapGW(idx(tr),factor),capTapGW(idx(tr+ex),factor),tw.x),mix(capTapGW(idx(tr+ez),factor),capTapGW(idx(tr+1),factor),tw.x),tw.y);
 
  let posAir=vec2f(j)-12.*tick*v.xy;let ia=vec2i(floor(posAir));let fa=fract(posAir);let offAir=vec2i(1,0);
@@ -342,8 +305,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let savedDrainB=drain*.22*smoothstep(.008,.031,raft)*(1.-runningB);
  let residueLossB=.074+.047*max(0.,divergence)+.58*smoothstep(.18,.46,depthF);
  var deposited=shedB+survivorB+savedDrainB;
- if deposited>0.{deposited*=survivesGW(i)*patchyDepositGW(place,now);}
- let caps=min(.064,residue*exp(-tick*residueLossB/lingerB)+deposited);
+ let caps=min(.064,residue*exp(-tick*residueLossB/lingerB)+deposited*.5);
  var burst=0.;
  if caps>0.{
  let oldFilm=residue/max(.0001,prev.y+residue);
@@ -353,7 +315,7 @@ fn aerate(unused:vec4f,i:u32,realDt:f32)->vec4f{let dt=select(realDt,1./30.,cont
  let stress=.51*shear+.88*max(0.,divergence);
 
  let packedCoreB=smoothstep(.002,.009,caps);
- burst=caps*(1.-exp(-tick/mix(1.,lingerB,packedCoreB)*(mix(3.,.57,packedCoreB)*(1.-wet)+mix(.72,.33,returningB)*(1.-.37*thinB)*(.17+oldFilm*(.08+.09*stress+.06*retreat+.09*exposed)))));
+ burst=caps*(1.-exp(-tick/mix(1.,lingerB,packedCoreB)*(mix(.8,.25,packedCoreB)*(1.-wet)+mix(.72,.33,returningB)*(1.-.37*thinB)*(.17+oldFilm*(.08+.09*stress+.06*retreat+.09*exposed)))));
  }
  let remaining=liveB+caps-burst;
  let change=remaining-(prev.y+residue);

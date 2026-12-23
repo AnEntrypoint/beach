@@ -38,7 +38,6 @@ fn tierGW()->u32{return u32(controls[11].x);}
 fn restTickGW()->bool{return tierGW()>0u&&controls[10].w==0.;}
 fn crestFloorGW()->f32{return array<f32,3>(.0001,.045,.11)[min(tierGW(),2u)];}
 fn sprayFloorGW()->f32{return array<f32,3>(.000018,.00006,.00016)[min(tierGW(),2u)];}
-var<storage,read_write> keepGW:array<f32>;
 fn gridB()->vec2f{let eye=controls[2].xy;let y=eye.y-clamp(eye.y+1.5,0.,8.);
  return round(vec2f(eye.x,y)*6.)/6.;}
 
@@ -62,7 +61,6 @@ fn currentTrailGW(j:vec2i,shift:vec2i)->f32{let k=lastIndexGW(idx(j),shift);if k
 var<storage,read> filmPush:array<vec4f>;
 fn fpGW(i:u32)->vec4f{return filmPush[i];}
 fn fpStepGW(old:vec4f,i:u32,dt:f32)->vec4f{return stepPush(vec4f(0.),i,dt);}
-var<workgroup> carryPatchGW:array<vec4f,100>;
 var<workgroup> carryLiveGW:atomic<u32>;
 fn shareLiveGW(bit:u32){if bit!=0u{atomicOr(&carryLiveGW,bit);}}
 @compute @workgroup_size(64) fn scrollfizz(@builtin(global_invocation_id) gid:vec3u){
@@ -77,11 +75,7 @@ fn shareLiveGW(bit:u32){if bit!=0u{atomicOr(&carryLiveGW,bit);}}
  workgroupBarrier();
  let sparseGW=countOneBits(atomicLoad(&carryLiveGW))<6u;
  if controls[10].x!=0.&&lane==0u{let pairs=atomicLoad(&carryLiveGW);dryBlocksGW[6912u+tile]=select(2u,select(1u,0u,pairs==0u),sparseGW);}
- if !sparseGW&&!rested{for(var n=lane;n<100u;n+=64u){let c=origin+vec2i(i32(n%10u),i32(n/10u))-1;carryPatchGW[n]=oldPatchGW(idx(c),shift);}}
- workgroupBarrier();
- var keepB=1.;var held=-1.;if f.y>.00005{if rested{held=keepGW[sandSlotGW(i)];}if held<0.{held=sampleKeepGW(i,local.x+local.y*10+11,shift,sparseGW);}keepB=held;}
- if !rested&&tierGW()>0u{keepGW[sandSlotGW(i)]=held;}
- alignedfizz[294912u+i]=vec4f(keepB,0.,0.,shore[source].y);}
+ alignedfizz[294912u+i]=vec4f(0.,0.,0.,shore[source].y);}
 fn breakerOldGW(i:u32)->f32{let k=lastIndexGW(i,vec2i(round((gridB()-shore[147458u].xy)*12.)));if k>=147456u{return 0.;}return bmGW(k).x;}
 fn breakerTapGW(j:vec2i,delta:vec2i)->f32{let k=lastIndexGW(idx(j),delta);if k>=147456u{return 0.;}return bmGW(k).x;}
 

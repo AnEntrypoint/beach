@@ -1,7 +1,17 @@
 const COVER_SCALE=[.7,.5,.42],CANOPY_SCALE=[.6,.45,.38]
 export const textures={forestAtlasGW:{source:'cdn/value.684dad05ee450e449c1cdedc7f178e035b38f7a2a51b70a6b121934fe49a00dc.webp',small:'cdn/value.d5a38db92738dcd0cf97ff15b803d795110e6370a8223931869127fee9576f02.webp',format:'rgba8unorm',levels:5,later:[0,128,128,0]},forestDepthGW:{source:'cdn/value.cd39dd7e6bf17ce36cf876df36a62f8213bbb3a77529c57229ec8c1fa8e93b55.webp',small:'cdn/value.59243599c8dd46ea0472d4dfba4658a81d0fb536c08461b85020be88e4c1be29.webp',format:'r8unorm',levels:5,later:[128,0,0,255]},coverView:{format:'rgba16float',size:1,scale:COVER_SCALE},canopyView:{format:'rgba16float',size:1,scale:CANOPY_SCALE}}
 
+export const buffers={groundArgsGW:()=>32}
+
 export const shader=`
+var<storage,read_write> groundArgsGW:array<u32>;
+fn groundGateGW(i:u32){
+ if i!=0u{return;}
+ let key=bitcast<vec2u>(groundOriginGW());
+ let ready=coastView[cvGroveGW].z!=0.;
+ let run=ready&&(groundArgsGW[5]!=1u||groundArgsGW[3]!=key.x||groundArgsGW[4]!=key.y);
+ groundArgsGW[0]=select(0u,4096u,run);groundArgsGW[1]=1u;groundArgsGW[2]=1u;
+ if run{groundArgsGW[3]=key.x;groundArgsGW[4]=key.y;groundArgsGW[5]=1u;}}
 const COVER_SCALE_GW=array<f32,3>(${COVER_SCALE});
 const CANOPY_SCALE_GW=array<f32,3>(${CANOPY_SCALE});
 const BLADE_CELL_GW:f32=.21;
